@@ -31,8 +31,9 @@
 //
 // Each probe builds its OWN local generator, so calling one never touches the
 // engine's global generator or R's RNG state. The generator's initial seed is
-// irrelevant: random_64bit_wrapper<pcg64>::seed(seed, stream) reconstructs the
-// engine from `seed` and then sets the stream, so the draws that follow depend
+// irrelevant: random_64bit_wrapper<pcg64>::seed(seed, stream) rebuilds the
+// engine as pcg64(seed, stream) -- the increment c = 2*stream + 1 first, then
+// the state (seed + c)*a + c from both -- so the draws that follow depend
 // only on (seed, stream) -- which is what the golden values in the test
 // (taken from IMPACTncd_Engl2026's probe, whose generator was seeded
 // differently) confirm.

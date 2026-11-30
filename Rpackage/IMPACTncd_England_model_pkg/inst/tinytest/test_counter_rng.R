@@ -3,17 +3,20 @@
 ## Every random draw the disease engine takes (src/IMPACTncd_sim.cpp: simcpp()
 ## and simcpp_year_based()) is addressed by (pid, year) plus WHAT is being drawn
 ## -- which disease, or the competing-cause draw. Until 2026-11-29 the "what"
-## was passed as pcg64's STREAM while the state was held at (pid, year):
+## was passed as pcg64's STREAM while the seed was held at (pid, year):
 ##
 ##     rng->seed(u32tou64(pid, year), u32tou64(mc, disease_seed))
 ##
-## and pcg64 avalanches its state but NOT its increment, so the draws for one
+## and the stream only sets pcg64's LCG increment: at each draw, the states of
+## two streams of one (pid, year) differ by an offset that is the same for
+## every (pid, year), which pcg64's output does not hide. So the draws for one
 ## person-year came out systematically correlated ACROSS DISEASES:
 ## RNG-manufactured co-morbidity. Measured before the fix (emulation of
 ## simcpp()): 53 of 1,252 used cross-disease pairs correlated, e.g. t2dm~andep
 ## incidence +0.097, stroke~epilepsy +0.034, asthma~pain mortality -0.068 --
 ## the same pair with the same sign at every mc, every year and every run,
-## because a stream pair's offset depends only on the two disease-name hashes.
+## because a stream pair's offset at each draw depends only on the two
+## disease-name hashes.
 ## The R side had the same defect as dqset.seed(seed, stream = <mc-derived>),
 ## which correlated Monte Carlo iterations with each other, and as ONE seed
 ## shared by two call sites that differed only in their stream (ExposureEffect's

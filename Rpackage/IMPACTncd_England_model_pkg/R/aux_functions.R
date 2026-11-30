@@ -494,15 +494,17 @@ get_ons_incd <-
 # The function is copied verbatim from IMPACTncd_Engl2026 (2026-11-29).
 #
 # WARNING: NEVER WRITE dqset.seed(<fixed seed>, <identifier>) (nor
-# `stream = <identifier>`). That passes the identifier as pcg64's STREAM, i.e.
-# the increment of its internal LCG, and two streams sharing a seed have states
-# that differ by a FIXED offset forever. pcg64 avalanches its state but not its
-# increment, so their draws come out correlated at particular POSITIONS in the
-# sequence -- and the positions do not thin out as the sequence advances.
-# Measured in IMPACTncd_Engl2026 (same dqrng pcg64) over 400 draws: ~4% of
-# positions exceed 4 sd, worst +0.067 at position 9, and the bad positions are
-# the same whichever pair of streams you take, because they are a property of
-# the LCG rather than of the streams.
+# `stream = <identifier>`). That passes the identifier as pcg64's STREAM, which
+# only sets the increment c = 2*stream + 1 of its internal LCG s -> a*s + c
+# (mod 2^128). Two streams sharing a seed have states that differ at draw k by
+# (c2 - c1)*(1 + a + ... + a^(k+1)) mod 2^128: not a fixed offset (it changes
+# with k), but the SAME for every seed, and pcg64's output permutation is not a
+# hash and does not hide it. So their draws come out correlated at particular
+# POSITIONS in the sequence -- and the positions do not thin out as the
+# sequence advances. Measured in IMPACTncd_Engl2026 (same dqrng pcg64) over 400
+# draws: ~4% of positions exceed 4 sd, worst +0.067 at position 9, and the bad
+# positions are the same whichever pair of streams you take (measured; the
+# offset is c2 - c1 times a factor fixed by the LCG alone).
 #
 # Where the identifier was `mc`, that made MONTE CARLO ITERATIONS correlated
 # with each other -- the model's uncertainty replicates -- which understates

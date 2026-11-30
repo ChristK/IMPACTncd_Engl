@@ -44,22 +44,31 @@
 // -----------------------------------------------------------------------------
 // The original construction was
 //
-//     rng->seed(u32tou64(pid, year),        // pcg64 STATE  -- shared by every
+//     rng->seed(u32tou64(pid, year),        // pcg64 SEED   -- shared by every
 //               u32tou64(mc, what));        // pcg64 STREAM -- per draw
 //     x = rng();                            // then reseed for the next `what`
 //
 // with `what` the disease's hashed seed (dsmeta[j].seed) for each disease, and
 // the literal 1 for the competing-cause draw rn2. I.e. the draw's identity lived
-// in pcg64's STREAM while its state was held constant. pcg64's stream is the
-// increment `c` of its internal LCG, and an LCG s -> a*s + c is the same
-// multiplicative sequence for every c, merely offset: with s* = c/(1-a) its
-// fixed point, s_n - s* = a^n (s_0 - s*). So two generators sharing a state and
-// differing only in `c` have states that differ by a FIXED constant Delta
-// forever, and their outputs are f(x) and f(x + Delta) over the same x. pcg64's
-// output function avalanches its STATE; it does not avalanche its increment.
-// For structured Delta -- and `u32tou64(mc, k)` for k = 0,1,2,... is as
-// structured as it gets, adjacent streams differing by exactly 2^33 -- the two
-// draws are strongly correlated.
+// in pcg64's STREAM while its seed was held constant. pcg64's stream only sets
+// the increment c = 2*stream + 1 of its internal LCG s -> a*s + c (mod 2^128),
+// and seeding sets s_0 = (seed + c)*a + c, so draw n (n = 1, 2, ...) is the
+// output of the state
+//     s_n = a^(n+1)*seed + c*(1 + a + ... + a^(n+1))   (mod 2^128):
+// a seed-only term plus a stream-only term that never mix. Two generators
+// sharing a seed and differing only in c therefore have states that differ at
+// draw n by Delta_n = (c2 - c1)*(1 + a + ... + a^(n+1)). Delta_n is NOT a
+// constant (Delta_(n+1) - Delta_n = a^(n+2)*(c2 - c1), never 0: a is odd and
+// c2 != c1), but it is the SAME for every seed, so across seeds draw n of the
+// two generators is f(x) and f(x + Delta_n) over the same
+// x. (More generally, for any two start states, s2_n = r*s1_n + a^n*b
+// mod 2^128 with r = c2*c1^-1 and b = s2_0 - r*s1_0.) pcg64's output
+// permutation (xsl_rr: the two 64-bit halves xor-ed, then rotated by the top 6
+// bits) is not a hash and does not hide this relation. For structured Delta_n
+// the two draws are strongly correlated -- and `u32tou64(mc, k)` for
+// k = 0,1,2,... is as structured as it gets: the increments of k and k + 1
+// differ by exactly 2^33, so for any two k the two states share at least their
+// lowest 33 bits at every draw.
 //
 // Measured in THIS model, all deterministic rather than noise:
 //
@@ -70,20 +79,24 @@
 //   first draw on the 31 disease seeds of inputs/sim_design.yaml, N = 100,000
 //   (null sd 0.0032): 21-23 of 465 pairs above 5 sd at each of three
 //   (mc, year), worst dm~nonmodelled +0.117, alcpr~ctdra -0.105, t2dm~andep
-//   +0.095. Because a stream pair's Delta depends only on the two disease-name
-//   hashes, it is the SAME pair with the SAME sign at every mc, every year and
-//   every run -- RNG-manufactured co-morbidity that looks entirely plausible.
+//   +0.095. Because a stream pair's Delta_n (at each draw n) depends only on
+//   the two disease-name hashes, it is the SAME pair with the SAME sign at
+//   every mc, every year and every run -- RNG-manufactured co-morbidity that
+//   looks entirely plausible.
 //
 // -----------------------------------------------------------------------------
 // THE FIX, AND WHY THE OBVIOUS ALTERNATIVES ARE NOT IT
 // -----------------------------------------------------------------------------
-// Fold the identity into the SEED and use ONE fixed stream. pcg64 mixes its
-// state well -- that is what the LCG and the output permutation are for -- so
-// once the identity is in the state the correlation disappears: on the same 31
-// disease seeds, 0 pairs above 4 sd at each of the three (mc, year), worst
-// |z| ~ 3, which is what a maximum over 465 pairs should give.
+// Fold the identity into the SEED and use ONE fixed stream. fold() hashes the
+// identity together with the person-year (splitmix64 avalanches), so on the one
+// stream two identities' states differ at draw n by
+// a^(n+1)*(fold(seed, id2) - fold(seed, id1)) (mod 2^128): an offset that
+// changes pseudo-randomly from one person-year to the next instead of being
+// shared by all of them. The correlation disappears: on the same 31 disease
+// seeds, 0 pairs above 4 sd at each of the three (mc, year), worst |z| ~ 3,
+// which is what a maximum over 465 pairs should give.
 //
-//   NOT a fix: DISCARDING DRAWS after seeding. Burn-in changes Delta, so it
+//   NOT a fix: DISCARDING DRAWS after seeding. Burn-in changes Delta_n, so it
 //   relocates the bad pairs instead of removing them. In IMPACTncd_Engl2026, at
 //   K = 32 identities, one discarded draw gave a clean gap-1 mean while its
 //   WORST pair got worse (0.069, 43 sd). Judging this on the gap-1 mean rather
@@ -144,9 +157,10 @@ namespace ckrng {
 // says uint64_t.
 using std::uint64_t;
 
-// One fixed stream for every draw in the model. Its value is arbitrary (any odd
-// 64-bit constant does); what matters is that it never varies, because a
-// VARYING stream is the defect this header exists to prevent.
+// One fixed stream for every draw in the model. Its value is arbitrary (any
+// 64-bit constant does: pcg64 makes the increment 2*stream + 1, always odd);
+// what matters is that it never varies, because a VARYING stream is the defect
+// this header exists to prevent.
 constexpr uint64_t COUNTER_STREAM = 0xDA3E39CB94B95BDBULL;
 
 // Which consumer a draw belongs to. Distinct, arbitrary, and never reused. The
