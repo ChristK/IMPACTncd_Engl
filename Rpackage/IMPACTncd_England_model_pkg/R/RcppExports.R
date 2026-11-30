@@ -70,7 +70,7 @@ counter_rng_probe_seq <- function(pid, year, domain, a, b, k) {
 #' Reproduces exactly what \code{simcpp()} and \code{simcpp_year_based()} did
 #' before the fix: the draw's identity passed as pcg64's STREAM
 #' (\code{u32tou64(a, b)}, with \code{a = mc} and \code{b} the disease seed, or
-#' 1 for the competing-cause draw), with the state held at \code{(pid, year)}.
+#' 1 for the competing-cause draw), with the seed held at \code{(pid, year)}.
 #' Returns the first draw of that seeding. Retained so that
 #' \code{test_counter_rng.R} can show that its thresholds FIRE: between adjacent
 #' \code{b} the spurious correlation is about +0.03, and between this model's

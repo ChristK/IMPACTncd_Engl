@@ -527,7 +527,7 @@ get_ons_incd <-
 # still has the pair as of 2026-11-29.
 #
 # digest2int() hashes rather than concatenates, so every identifier is
-# avalanched and adjacent (seed, mc) pairs give unrelated states; `SEED + mc`
+# avalanched and adjacent (seed, mc) pairs give unrelated seeds; `SEED + mc`
 # would not guarantee that. base R's set.seed() needs no such treatment -- it
 # scrambles its argument internally, which is why the set.seed() calls beside
 # these are left alone.

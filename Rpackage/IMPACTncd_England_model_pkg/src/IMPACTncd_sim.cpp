@@ -1427,7 +1427,7 @@ inline void EvalMortality(vector<disease_meta> &dsmeta,vector<int> &tempdead,int
  * - Proper handling of scenario comparisons
  * The generator is reseeded per (pid, year) x (mc, disease) through
  * ckrng::seed_counter() (src/counter_rng.h), which folds the whole identity
- * into pcg64's STATE and keeps its stream fixed.
+ * into pcg64's SEED and keeps its stream fixed.
  * 
  * **Performance Considerations**:
  * - Pre-calculates pointer access for hot loops

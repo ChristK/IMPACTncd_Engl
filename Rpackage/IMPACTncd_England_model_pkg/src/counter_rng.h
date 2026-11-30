@@ -60,15 +60,15 @@
 // draw n by Delta_n = (c2 - c1)*(1 + a + ... + a^(n+1)). Delta_n is NOT a
 // constant (Delta_(n+1) - Delta_n = a^(n+2)*(c2 - c1), never 0: a is odd and
 // c2 != c1), but it is the SAME for every seed, so across seeds draw n of the
-// two generators is f(x) and f(x + Delta_n) over the same
-// x. (More generally, for any two start states, s2_n = r*s1_n + a^n*b
-// mod 2^128 with r = c2*c1^-1 and b = s2_0 - r*s1_0.) pcg64's output
-// permutation (xsl_rr: the two 64-bit halves xor-ed, then rotated by the top 6
-// bits) is not a hash and does not hide this relation. For structured Delta_n
-// the two draws are strongly correlated -- and `u32tou64(mc, k)` for
-// k = 0,1,2,... is as structured as it gets: the increments of k and k + 1
-// differ by exactly 2^33, so for any two k the two states share at least their
-// lowest 33 bits at every draw.
+// two generators is f(x) and f(x + Delta_n) over the same x. (More generally,
+// for any two start states, s2_n = r*s1_n + a^n*b mod 2^128 with
+// r = c2*c1^-1 and b = s2_0 - r*s1_0.) pcg64's output permutation (xsl_rr:
+// the two 64-bit halves xor-ed, then rotated by the top 6 bits) is not a hash
+// and does not hide this relation. For structured Delta_n the two draws are
+// strongly correlated -- and `u32tou64(mc, k)` for k = 0,1,2,... is as
+// structured as it gets: the increments of k and k + 1 differ by exactly
+// 2^33, so for any two k the two states share at least their lowest 33 bits
+// at every draw.
 //
 // Measured in THIS model, all deterministic rather than noise:
 //
@@ -206,7 +206,8 @@ inline uint64_t u32tou64(const unsigned int low, const unsigned int high)
 // splitmix64's finalisation, used purely as a mixer: it is a bijection, so
 // distinct inputs stay distinct, and it avalanches -- a one-bit change in the
 // input changes about half the output bits. That avalanche is the whole point
-// here; it is what pcg64's increment does NOT get.
+// here: pcg64 itself mixes neither its seed nor its increment (both enter its
+// state linearly; see THE DEFECT at the top of this header).
 inline uint64_t splitmix64(uint64_t z)
 {
   z ^= z >> 30; z *= 0xBF58476D1CE4E5B9ULL;
@@ -253,7 +254,7 @@ inline uint64_t draw_id(const uint64_t domain, const int a, const int b,
 }
 
 // Everything that addresses a draw, mixed into the single word that becomes the
-// generator's STATE. The inner splitmix64 decorrelates ids that differ in only
+// generator's SEED. The inner splitmix64 decorrelates ids that differ in only
 // a few bits (k and k+1); the outer one spreads the XOR across all 64 bits so
 // that neighbouring person-years do not share a low-bit pattern either.
 inline uint64_t fold(const uint64_t seed, const uint64_t id)
@@ -271,7 +272,7 @@ inline void seed_counter(dqrng::rng64_t& g, const uint64_t seed,
 // -----------------------------------------------------------------------------
 // THE DEFECT, RETAINED DELIBERATELY -- testing only.
 // -----------------------------------------------------------------------------
-// This is the pre-fix construction: identity in the STREAM, state shared across
+// This is the pre-fix construction: identity in the STREAM, seed shared across
 // every draw for a person-year. It is kept so that test_counter_rng.R can
 // demonstrate its own thresholds actually FIRE -- a test that only ever sees
 // clean numbers cannot distinguish "the fix works" from "the test is measuring

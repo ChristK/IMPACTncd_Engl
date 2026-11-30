@@ -213,9 +213,11 @@ model: a brand-new simulant has no "year before" to defer to.
 
 \strong{Common random numbers}: every per-row (\code{dqrng}) random number
 drawn here belongs to one row of \code{sp$pop} and is drawn, for all rows
-at once, straight after a \code{dqset.seed()} (streams \code{mc * 10 + 1} for
-the initial Bernoulli draw, \code{+ 3} for the within-stratum
-reallocation, \code{+ 2} for the duration and \code{+ 4} for the diagnosis).
+at once, straight after a \code{dqset.seed()} (seeds
+\verb{.dq_seed_for("set_init_prvl", <disease seed>, mc, k)} with \code{k = 1}
+for the initial Bernoulli draw, \code{3} for the within-stratum
+reallocation, \code{2} for the duration and \code{4} for the diagnosis; the
+identity is hashed into the seed, never passed as pcg64's stream).
 Whether a simulant-year is an initial prevalent case, and its
 duration and diagnosis, therefore depend only on its own inputs and
 on those of the other members of its prevalence stratum (which
