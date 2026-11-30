@@ -198,7 +198,24 @@ ExposureEffect <-
         if (file.exists(sRelativeRiskByPopulationSubsetForExposureFilePath)) {
           # TODO add some checks to ensure proper structure
 
-          private$chksum <- digest(file = sRelativeRiskByPopulationSubsetForExposureFilePath)
+          # Key of the compiled stochastic-RR cache (simulation/rr/*.fst),
+          # stored as source_hash in simulation/rr_generation_record.csv. The
+          # cached RRs are a function of the csvy AND of how their random
+          # numbers are addressed, so the random-number addressing rule
+          # (.RNG_SEED_RULE, aux_functions.R) enters the key as well as the
+          # csvy's md5, following the .EXPOSURE_BOUNDS_RULE pattern in
+          # SynthPop gen_checksum(). Before 2026-11-29 the key was the csvy's
+          # md5 alone and generate_rr_l() seeded with
+          # dqset.seed(private$seed, stream = NULL); RRs drawn that way must
+          # never be reused under .dq_seed_for("rr_stoch", private$seed).
+          private$chksum <- digest(
+            paste(
+              digest(file = sRelativeRiskByPopulationSubsetForExposureFilePath),
+              .RNG_SEED_RULE,
+              sep = ","
+            ),
+            serialize = FALSE
+          )
 
           dtRelativeRiskByPopulationSubset <- fread(
             sRelativeRiskByPopulationSubsetForExposureFilePath,
@@ -423,7 +440,18 @@ ExposureEffect <-
           paste0("rr_", private$suffix, "_indx.fst")
         )
 
-        dqset.seed(private$seed, stream = 1) # stream = 1 for lags
+        # Lag draws: one uniform per Monte Carlo iteration (position k = mc k).
+        # The identity of the draw ("rr_lag") is hashed into the SEED with
+        # .dq_seed_for(), never passed as pcg64's stream. Until 2026-11-29 this
+        # was dqset.seed(private$seed, stream = 1) while generate_rr_l() seeded
+        # the stochastic RRs with dqset.seed(private$seed, stream = NULL): the
+        # SAME seed with two different streams, so at particular mc values an
+        # effect's lag and its RR quantile were correlated across effects
+        # (measured: 15 of 1,000 mc positions above 5 sd over 20,000 effect
+        # seeds, worst |z| 12.6 at mc 611). See .dq_seed_for(). The seed is
+        # still a function of private$seed only, so every smok_* dimension of
+        # one outcome keeps the SAME lag, as it must (see private$seed above).
+        dqset.seed(.dq_seed_for("rr_lag", private$seed))
 
         if (self$lag == 0L) {
           # Only allowed for incd type 1
@@ -1092,7 +1120,10 @@ ExposureEffect <-
       #'   \item A digest hash of exposure name and outcome
       #'   \item Ensures reproducibility across simulation runs
       #'   \item Different exposure-outcome pairs get different seeds
-      #'   \item Used by \code{dqset.seed()} for high-quality random number generation
+      #'   \item Never passed to \code{dqset.seed()} directly: the lag draw and
+      #'     the stochastic-RR draw each hash it, with their own site label,
+      #'     through \code{.dq_seed_for()} (\code{"rr_lag"} and
+      #'     \code{"rr_stoch"}), so the two draws are independent
       #' }
       #'
       #' @examples
@@ -1501,8 +1532,11 @@ ExposureEffect <-
       # Registry Management Methods ----
       # Uses InputsManifest for source file tracking.
       # The generation record (simulation/rr_generation_record.csv)
-      # maps compiled .fst files to the source csvy hash at the
-      # time of generation.
+      # maps compiled .fst files to the cache key (private$chksum) at
+      # the time of generation. Its source_hash column holds that key:
+      # the md5 of the source csvy combined with .RNG_SEED_RULE (since
+      # 2026-11-29; the csvy md5 alone before), so an entry written
+      # under an older random-number addressing rule never matches.
 
       # Get or create the generation record
       # @return data.table: file_path, source_file, source_hash
@@ -1773,7 +1807,14 @@ ExposureEffect <-
 
         dt <- clone_dt(dt, mc_max, "mc")
         dqRNGkind("pcg64")
-        dqset.seed(private$seed, stream = NULL)
+        # One uniform per Monte Carlo iteration (stochRRtabl() runs once per
+        # mc, keyby = mc). Seeded from .dq_seed_for("rr_stoch", private$seed),
+        # NOT dqset.seed(private$seed, stream = NULL) as before 2026-11-29,
+        # which shared its seed with the lag draw in initialize() and differed
+        # from it only in pcg64's stream -- see the comment there and
+        # .dq_seed_for(). The compiled RRs are cached, so the cache key
+        # (private$chksum) carries .RNG_SEED_RULE.
+        dqset.seed(.dq_seed_for("rr_stoch", private$seed))
         dt[,
           (colnam) := private$stochRRtabl(rr, ci_rr, self$distribution),
           keyby = mc

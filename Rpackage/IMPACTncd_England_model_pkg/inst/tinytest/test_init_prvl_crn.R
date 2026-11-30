@@ -338,7 +338,15 @@ for (pattern in c(
   "rexp = dqrexp(nrow(sp$pop))",           # ... one variate per row
   "u_dur <- dqrunif(nrow(sp$pop))",        # duration: one uniform per row
   "list(p = u_dur[rows])",                 # ... used by explicit row number
-  "dqset.seed(private$seed, stream = sp$mc * 10 + 4L)" # diagnosis stream
+  # The four per-row draws each start from a dedicated seed that depends on
+  # the disease, mc and site only (the CRN property). Until 2026-11-29 these
+  # were `dqset.seed(private$seed, stream = sp$mc * 10 + k)`; the identity now
+  # goes in the seed, not in pcg64's stream (see .dq_seed_for() and
+  # test_counter_rng.R).
+  'dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 1L))', # Bernoulli
+  'dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 3L))', # reallocation
+  'dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 2L))', # duration
+  'dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 4L))'  # diagnosis
 )) {
   expect_true(grepl(squash(pattern), body_txt, fixed = TRUE),
               info = paste("set_init_prvl() still contains:", pattern))

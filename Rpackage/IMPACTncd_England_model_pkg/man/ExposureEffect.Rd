@@ -838,7 +838,10 @@ ensuring reproducible stochastic effects for the same exposure-outcome pair.
 \item A digest hash of exposure name and outcome
 \item Ensures reproducibility across simulation runs
 \item Different exposure-outcome pairs get different seeds
-\item Used by \code{dqset.seed()} for high-quality random number generation
+\item Never passed to \code{dqset.seed()} directly: the lag draw and
+the stochastic-RR draw each hash it, with their own site label,
+through \code{.dq_seed_for()} (\code{"rr_lag"} and
+\code{"rr_stoch"}), so the two draws are independent
 }
   }
   \subsection{Returns}{

@@ -488,6 +488,96 @@ get_ons_incd <-
   }
 
 
+# .dq_seed_for ----
+# One well-mixed dqrng seed from a set of identifiers -- the R-side counterpart
+# of ckrng::fold() in src/counter_rng.h, and it exists for the same reason.
+# The function is copied verbatim from IMPACTncd_Engl2026 (2026-11-29).
+#
+# WARNING: NEVER WRITE dqset.seed(<fixed seed>, <identifier>) (nor
+# `stream = <identifier>`). That passes the identifier as pcg64's STREAM, i.e.
+# the increment of its internal LCG, and two streams sharing a seed have states
+# that differ by a FIXED offset forever. pcg64 avalanches its state but not its
+# increment, so their draws come out correlated at particular POSITIONS in the
+# sequence -- and the positions do not thin out as the sequence advances.
+# Measured in IMPACTncd_Engl2026 (same dqrng pcg64) over 400 draws: ~4% of
+# positions exceed 4 sd, worst +0.067 at position 9, and the bad positions are
+# the same whichever pair of streams you take, because they are a property of
+# the LCG rather than of the streams.
+#
+# Where the identifier was `mc`, that made MONTE CARLO ITERATIONS correlated
+# with each other -- the model's uncertainty replicates -- which understates
+# the spread rather than biasing the mean, and is invisible in any single run.
+# In this model that was the synthpop builder (gen_synthpop()), generate_rns(),
+# the four draws of Disease$set_init_prvl() (stream `mc * 10 + k`) and
+# Disease$gen_sp_forPARF() (the PARF pseudo-population).
+#
+# The identifier need not be `mc`, and the defect does not need a loop: TWO
+# call sites that seed from the same value with different streams are the same
+# defect. ExposureEffect_class.R did exactly that until 2026-11-29: its lag draw
+# used dqset.seed(private$seed, stream = 1) and its stochastic-RR draw
+# dqset.seed(private$seed, stream = NULL) (dqrng's default stream), with
+# position k of both sequences belonging to Monte Carlo iteration k. Each call
+# looks harmless on its own; together, at particular mc values, an effect's lag
+# and its RR quantile were correlated across effects (15 of 1,000 mc positions
+# above 5 sd over 20,000 effect seeds, worst |z| 12.6 at mc 611). They now use
+# .dq_seed_for("rr_lag", private$seed) and .dq_seed_for("rr_stoch",
+# private$seed). This goes beyond IMPACTncd_Engl2026, whose ExposureEffect
+# still has the pair as of 2026-11-29.
+#
+# digest2int() hashes rather than concatenates, so every identifier is
+# avalanched and adjacent (seed, mc) pairs give unrelated states; `SEED + mc`
+# would not guarantee that. base R's set.seed() needs no such treatment -- it
+# scrambles its argument internally, which is why the set.seed() calls beside
+# these are left alone.
+#
+# Different, well-HASHED seeds on the same stream are fine, and that is what
+# this function produces: with one increment there is a single cycle, and two
+# unrelated seeds are just two unrelated offsets along it. STRUCTURED seeds are
+# not fine even on one stream: consecutive integer seeds (seed vs seed + 1) are
+# correlated at about 1% of draw positions (11-15 of 1,000 above 4 sd over
+# 20,000 seed pairs, on the default stream and on stream 1), like two streams
+# of one seed. So never derive one dqrng seed from another by arithmetic, and
+# never let two call sites share a seed: give each its own label here.
+#
+# Use: dqset.seed(.dq_seed_for("<site label>", <seed>, <mc>[, <k>])), with a
+# label that is distinct for every call site. inst/tinytest/test_counter_rng.R
+# checks the call sites (section 7) and, position by position, that two sites
+# sharing a base seed are independent (section 6b).
+#' Hash a call site's identifiers into one dqrng seed
+#'
+#' @param ... Identifiers of the draw: a site label, the base seed, the Monte
+#'   Carlo iteration and any further index. Pasted together with `"_"`.
+#' @return A non-negative integer scalar, suitable for `dqrng::dqset.seed()`.
+#' @keywords internal
+#' @noRd
+.dq_seed_for <- function(...) {
+  abs(digest2int(paste(..., sep = "_"), seed = 230565490L))
+}
+
+# .RNG_SEED_RULE ----
+# Version of the RANDOM-NUMBER ADDRESSING rule, i.e. of how every seeded draw is
+# addressed: by .dq_seed_for() on the R side and by ckrng::seed_counter()
+# (src/counter_rng.h) in the disease engine. It is code, not data or YAML, so
+# it enters the cache keys explicitly:
+#   - the synthpop checksum (SynthPop gen_checksum()): every cached synthpop
+#     was drawn under dqset.seed(SEED, mc_), so it regenerates;
+#   - the PARF directory key (Disease private$chksum) and the PARF intermediate
+#     .qs key (Disease gen_parf_files()): the PARF pseudo-population is drawn by
+#     gen_sp_forPARF() and set_init_prvl(), both of which changed, so every
+#     PARF regenerates instead of being reused from old draws;
+#   - the stochastic-RR cache key (ExposureEffect private$chksum, stored as
+#     source_hash in simulation/rr_generation_record.csv): the cached RRs of
+#     simulation/rr/*.fst are drawn by generate_rr_l(), now seeded from
+#     .dq_seed_for("rr_stoch", ...), so every RR file regenerates. (The lag
+#     draws, .dq_seed_for("rr_lag", ...), are not cached; the PARF uses neither,
+#     as it runs on the central RRs with no lag.)
+# Change it whenever the addressing of any draw changes.
+#   (none)                    before 2026-11-29: identity in pcg64's STREAM
+#   "seed-fold ... 2026-11-29" identity hashed into the SEED, one fixed stream
+.RNG_SEED_RULE <-
+  "seed-fold (identity in the seed, not the pcg64 stream) 2026-11-29"
+
+
 # generate_rns ----
 #' Generate Random Numbers for Monte Carlo iteration
 #' @description
@@ -504,7 +594,8 @@ generate_rns <- function(mc, dt, colnams) {
   dqRNGkind("pcg64") # dqRNGkind("Xoroshiro128+") ~10% faster
   SEED <- 4719349L # sample(1e7, 1)
   set.seed(SEED + mc)
-  dqset.seed(SEED, mc)
+  # mc goes in the SEED, not in pcg64's stream -- see .dq_seed_for().
+  dqset.seed(.dq_seed_for("generate_rns", SEED, mc))
 
   nrows <- nrow(dt)
   for (nam in colnams)

@@ -34,6 +34,49 @@ BEGIN_RCPP
     return R_NilValue;
 END_RCPP
 }
+// counter_rng_probe
+NumericVector counter_rng_probe(const IntegerVector& pid, const IntegerVector& year, const int domain, const int a, const int b, const int c);
+RcppExport SEXP _IMPACTncdEngland_counter_rng_probe(SEXP pidSEXP, SEXP yearSEXP, SEXP domainSEXP, SEXP aSEXP, SEXP bSEXP, SEXP cSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const IntegerVector& >::type pid(pidSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type year(yearSEXP);
+    Rcpp::traits::input_parameter< const int >::type domain(domainSEXP);
+    Rcpp::traits::input_parameter< const int >::type a(aSEXP);
+    Rcpp::traits::input_parameter< const int >::type b(bSEXP);
+    Rcpp::traits::input_parameter< const int >::type c(cSEXP);
+    rcpp_result_gen = Rcpp::wrap(counter_rng_probe(pid, year, domain, a, b, c));
+    return rcpp_result_gen;
+END_RCPP
+}
+// counter_rng_probe_seq
+NumericMatrix counter_rng_probe_seq(const IntegerVector& pid, const IntegerVector& year, const int domain, const int a, const int b, const int k);
+RcppExport SEXP _IMPACTncdEngland_counter_rng_probe_seq(SEXP pidSEXP, SEXP yearSEXP, SEXP domainSEXP, SEXP aSEXP, SEXP bSEXP, SEXP kSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const IntegerVector& >::type pid(pidSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type year(yearSEXP);
+    Rcpp::traits::input_parameter< const int >::type domain(domainSEXP);
+    Rcpp::traits::input_parameter< const int >::type a(aSEXP);
+    Rcpp::traits::input_parameter< const int >::type b(bSEXP);
+    Rcpp::traits::input_parameter< const int >::type k(kSEXP);
+    rcpp_result_gen = Rcpp::wrap(counter_rng_probe_seq(pid, year, domain, a, b, k));
+    return rcpp_result_gen;
+END_RCPP
+}
+// counter_rng_probe_legacy
+NumericVector counter_rng_probe_legacy(const IntegerVector& pid, const IntegerVector& year, const int a, const int b);
+RcppExport SEXP _IMPACTncdEngland_counter_rng_probe_legacy(SEXP pidSEXP, SEXP yearSEXP, SEXP aSEXP, SEXP bSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const IntegerVector& >::type pid(pidSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type year(yearSEXP);
+    Rcpp::traits::input_parameter< const int >::type a(aSEXP);
+    Rcpp::traits::input_parameter< const int >::type b(bSEXP);
+    rcpp_result_gen = Rcpp::wrap(counter_rng_probe_legacy(pid, year, a, b));
+    return rcpp_result_gen;
+END_RCPP
+}
 // simsmok
 void simsmok(DataFrame& df, const NumericMatrix& pr_relapse, const int& relapse_cutoff);
 RcppExport SEXP _IMPACTncdEngland_simsmok(SEXP dfSEXP, SEXP pr_relapseSEXP, SEXP relapse_cutoffSEXP) {
@@ -171,6 +214,9 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_IMPACTncdEngland_simcpp", (DL_FUNC) &_IMPACTncdEngland_simcpp, 3},
     {"_IMPACTncdEngland_simcpp_year_based", (DL_FUNC) &_IMPACTncdEngland_simcpp_year_based, 3},
+    {"_IMPACTncdEngland_counter_rng_probe", (DL_FUNC) &_IMPACTncdEngland_counter_rng_probe, 6},
+    {"_IMPACTncdEngland_counter_rng_probe_seq", (DL_FUNC) &_IMPACTncdEngland_counter_rng_probe_seq, 6},
+    {"_IMPACTncdEngland_counter_rng_probe_legacy", (DL_FUNC) &_IMPACTncdEngland_counter_rng_probe_legacy, 4},
     {"_IMPACTncdEngland_simsmok", (DL_FUNC) &_IMPACTncdEngland_simsmok, 3},
     {"_IMPACTncdEngland_simsmok_sc", (DL_FUNC) &_IMPACTncdEngland_simsmok_sc, 4},
     {"_IMPACTncdEngland_simsmok_postcalibration", (DL_FUNC) &_IMPACTncdEngland_simsmok_postcalibration, 1},

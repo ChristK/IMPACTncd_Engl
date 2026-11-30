@@ -10,6 +10,83 @@ simcpp_year_based <- function(dt, l, mc) {
     invisible(.Call('_IMPACTncdEngland_simcpp_year_based', PACKAGE = 'IMPACTncdEngland', dt, l, mc))
 }
 
+#' Probe the counter-based addressing: first draw (testing only)
+#'
+#' Returns one U(0, 1) per element of \code{pid}/\code{year} for an arbitrary
+#' \code{(domain, a, b, c)} identity, using the same
+#' \code{ckrng::person_year()} / \code{ckrng::draw_id()} /
+#' \code{ckrng::seed_counter()} path as the disease engine. Same signature and
+#' semantics as \code{counter_rng_probe()} in IMPACTncd_Engl2026, so the two
+#' can be compared value for value.
+#'
+#' The engine uses the two-argument \code{draw_id()}; pass \code{c = 0} to
+#' reproduce it (the four-argument form with \code{c = 0} is exactly the
+#' two-argument one). The engine's incidence draw \code{rn1} for disease
+#' \code{d} at Monte Carlo iteration \code{mc} is
+#' \code{counter_rng_probe(pid, year, 1L, mc, d_seed, 0L)}, and its
+#' competing-cause draw \code{rn2} is
+#' \code{counter_rng_probe(pid, year, 2L, mc, 1L, 0L)}.
+#'
+#' @param pid,year Integer vectors of the same length.
+#' @param domain One of the \code{ckrng::DOM_*} constants of
+#'   \code{src/counter_rng.h}: 1 = disease engine (\code{DOM_DISEASE}),
+#'   2 = competing-cause draw (\code{DOM_DEATH}); 3-8 are reserved.
+#' @param a,b,c The consumer's own identifiers, e.g. \code{(mc, disease seed,
+#'   0)} for the engine.
+#' @return Numeric vector of uniforms on [0, 1), same length as \code{pid}.
+#' @keywords internal
+counter_rng_probe <- function(pid, year, domain, a, b, c) {
+    .Call('_IMPACTncdEngland_counter_rng_probe', PACKAGE = 'IMPACTncdEngland', pid, year, domain, a, b, c)
+}
+
+#' Probe the counter-based addressing: a sequence of draws (testing only)
+#'
+#' For each element of \code{pid}/\code{year}, seeds ONCE with
+#' \code{ckrng::seed_counter(g, person_year(pid, year), draw_id(domain, a, b))}
+#' -- the two-argument \code{draw_id()}, as the engine uses -- and returns the
+#' first \code{k} uniforms drawn from that seeding. Column \code{j} is the
+#' \code{j}-th draw, i.e. draw POSITION \code{j}.
+#'
+#' This mirrors the engine, which takes several draws in sequence from one
+#' \code{DOM_DISEASE} seeding per (pid, year, disease): position 1 is the
+#' incidence draw \code{rn1}; then, only on an onset or prevalent-entry row of a
+#' stochastically cured disease, the spell length; then the diagnosis draw;
+#' then the mortality draw. Column 1 equals
+#' \code{counter_rng_probe(pid, year, domain, a, b, 0L)}.
+#'
+#' @param pid,year Integer vectors of the same length.
+#' @param domain One of the \code{ckrng::DOM_*} constants (see
+#'   \code{counter_rng_probe()}).
+#' @param a,b The consumer's own identifiers, e.g. \code{(mc, disease seed)}.
+#' @param k Number of draws per seeding, at least 1.
+#' @return Numeric matrix with \code{length(pid)} rows and \code{k} columns.
+#' @keywords internal
+counter_rng_probe_seq <- function(pid, year, domain, a, b, k) {
+    .Call('_IMPACTncdEngland_counter_rng_probe_seq', PACKAGE = 'IMPACTncdEngland', pid, year, domain, a, b, k)
+}
+
+#' Probe the PRE-FIX addressing (testing only)
+#'
+#' Reproduces exactly what \code{simcpp()} and \code{simcpp_year_based()} did
+#' before the fix: the draw's identity passed as pcg64's STREAM
+#' (\code{u32tou64(a, b)}, with \code{a = mc} and \code{b} the disease seed, or
+#' 1 for the competing-cause draw), with the state held at \code{(pid, year)}.
+#' Returns the first draw of that seeding. Retained so that
+#' \code{test_counter_rng.R} can show that its thresholds FIRE: between adjacent
+#' \code{b} the spurious correlation is about +0.03, and between this model's
+#' hashed disease seeds it reaches about 0.11.
+#'
+#' This is the sole caller of \code{ckrng::seed_counter_legacy()}; the test's
+#' source guard checks that.
+#'
+#' @param pid,year Integer vectors of the same length.
+#' @param a,b The identity, as \code{u32tou64(a, b)} -- the old stream.
+#' @return Numeric vector of uniforms on [0, 1), same length as \code{pid}.
+#' @keywords internal
+counter_rng_probe_legacy <- function(pid, year, a, b) {
+    .Call('_IMPACTncdEngland_counter_rng_probe_legacy', PACKAGE = 'IMPACTncdEngland', pid, year, a, b)
+}
+
 #' Simulate smoking status transitions over time (baseline scenario)
 #' 
 #' Simulates smoking behavior transitions through a lifecourse, including:

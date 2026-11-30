@@ -38,6 +38,7 @@
 #include <dqrng.h>
 #include <Rcpp.h>
 #include <distr_ZANBI.h>  // CKutils header-only scalar ZANBI (via LinkingTo: CKutils) for stochastic disease duration
+#include "counter_rng.h"  // ckrng::seed_counter() -- the ONLY way to seed the RNG here
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -92,20 +93,15 @@ using namespace std;
 // UTILITY FUNCTIONS
 // ===============================================================================
 
-/**
- * @brief Combines two 32-bit unsigned integers into a single 64-bit integer
- * 
- * This function is used for creating unique seeds for the random number generator
- * by combining participant ID and year information.
- * 
- * @param low The lower 32 bits (typically participant ID)
- * @param high The upper 32 bits (typically year)
- * @return A 64-bit integer combining both inputs
+/*
+ * The (pid, year) seed and the per-draw identity are both built by
+ * src/counter_rng.h -- ckrng::person_year() and ckrng::draw_id() -- and the
+ * generator is seeded ONLY through ckrng::seed_counter(). A local u32tou64()
+ * used to live here and was used to pass the draw's identity as pcg64's
+ * STREAM, which left draws for the same person-year correlated across
+ * diseases (manufactured co-morbidity). There is one implementation now, in
+ * that header, and inst/tinytest/test_counter_rng.R forbids a second one.
  */
-long long u32tou64(const unsigned int low, const unsigned int high)
-{
-  return (((uint64_t) high) << 32) | ((uint64_t) low);
-}
 
 // ===============================================================================
 // RANDOM NUMBER GENERATION SETUP
@@ -1429,6 +1425,9 @@ inline void EvalMortality(vector<disease_meta> &dsmeta,vector<int> &tempdead,int
  * - Reproducible results across runs
  * - Statistical independence between diseases
  * - Proper handling of scenario comparisons
+ * The generator is reseeded per (pid, year) x (mc, disease) through
+ * ckrng::seed_counter() (src/counter_rng.h), which folds the whole identity
+ * into pcg64's STATE and keeps its stream fixed.
  * 
  * **Performance Considerations**:
  * - Pre-calculates pointer access for hot loops
@@ -1463,7 +1462,7 @@ void simcpp(DataFrame dt, const List l, const int mc)
   using parm_t = decltype(uniform)::param_type;
   uniform.param(parm_t(0.0, 1.0));
 
-  uint64_t _stream = 0;
+  uint64_t _id = 0;
   uint64_t _seed = 0;
 
   const int n = dt.nrow(), SIMULANT_ALIVE=0;
@@ -1507,16 +1506,20 @@ void simcpp(DataFrame dt, const List l, const int mc)
       }
 
       // Generate deterministic seed for this person-year
-      _seed = u32tou64(current_pid, year_data[i]);
+      _seed = ckrng::person_year(current_pid, year_data[i]);
 
       // =====================================================================
       // DISEASE PROCESSING LOOP: Evaluate all diseases for current person-year
       // =====================================================================
       for (int j = 0; j < dn; ++j)
       {
-        // Create unique random stream for this disease
-        _stream = u32tou64(mc, dsmeta[j].seed);
-        rng->seed(_seed, _stream);
+        // Address this disease's draws for this person-year. The identity goes
+        // in the SEED (ckrng::seed_counter folds it), never in pcg64's stream:
+        // as a stream it left the draws correlated ACROSS DISEASES -- e.g.
+        // t2dm~andep incidence +0.097, identically at every mc and year --
+        // i.e. manufactured co-morbidity. See src/counter_rng.h.
+        _id = ckrng::draw_id(ckrng::DOM_DISEASE, mc, dsmeta[j].seed);
+        ckrng::seed_counter(rng, _seed, _id);
 
         // Generate random number for incidence evaluation
         rn1 = runif_impl();
@@ -1560,9 +1563,12 @@ void simcpp(DataFrame dt, const List l, const int mc)
       }
       if (tempdead.size() > 1)
       {
-        // Randomly select among competing causes
-        _stream = u32tou64(mc, 1L);
-        rng->seed(_seed, _stream);
+        // Randomly select among competing causes. DOM_DEATH puts this in its
+        // own id space, so the literal 1 here cannot collide with a disease
+        // whose hashed seed happens to be 1 -- which the old `u32tou64(mc, 1L)`
+        // stream could, silently.
+        _id = ckrng::draw_id(ckrng::DOM_DEATH, mc, 1);
+        ckrng::seed_counter(rng, _seed, _id);
         rn2 = runif_impl();
 
         int ind = (int)(rn2 * 100000000) % tempdead.size();
@@ -1661,7 +1667,7 @@ void simcpp_year_based(DataFrame dt, const List l, const int mc)
     using parm_t = decltype(uniform)::param_type;
     uniform.param(parm_t(0.0, 1.0));
 
-    uint64_t _stream = 0;
+    uint64_t _id = 0;
     uint64_t _seed = 0;
     const int n = dt.nrow(), SIMULANT_ALIVE = 0;
 
@@ -1736,15 +1742,16 @@ void simcpp_year_based(DataFrame dt, const List l, const int mc)
               }
 
               // Generate deterministic seed for this person-year
-              _seed = u32tou64(current_pid, year_data[row_idx]);
+              _seed = ckrng::person_year(current_pid, year_data[row_idx]);
 
               // =============================================================
-              // DISEASE EVALUATION LOOP: Process all diseases for current simulant  
+              // DISEASE EVALUATION LOOP: Process all diseases for current simulant
               // =============================================================
               for (int j = 0; j < dn; ++j) {
-                // Create unique random stream for this disease
-                _stream = u32tou64(mc, dsmeta[j].seed);
-                rng->seed(_seed, _stream);
+                // Address this disease's draws -- see the note in simcpp()
+                // above and src/counter_rng.h.
+                _id = ckrng::draw_id(ckrng::DOM_DISEASE, mc, dsmeta[j].seed);
+                ckrng::seed_counter(rng, _seed, _id);
                 rn1 = runif_impl();
 
                 // Use restrict reference for optimal compiler optimization
@@ -1785,9 +1792,9 @@ void simcpp_year_based(DataFrame dt, const List l, const int mc)
               if (LIKELY(dead_count == 1)) {
                 meta.dead[row_idx] = tempdead[0]; // Single cause of death
               } else if (UNLIKELY(dead_count > 1)) {
-                // Randomly select among competing causes
-                _stream = u32tou64(mc, 1L);
-                rng->seed(_seed, _stream);
+                // Randomly select among competing causes -- see simcpp() above.
+                _id = ckrng::draw_id(ckrng::DOM_DEATH, mc, 1);
+                ckrng::seed_counter(rng, _seed, _id);
                 rn2 = runif_impl();
                 const int ind = (int)(rn2 * 100000000) % dead_count;
                 meta.dead[row_idx] = tempdead[ind];

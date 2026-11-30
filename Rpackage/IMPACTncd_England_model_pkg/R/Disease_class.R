@@ -171,6 +171,12 @@ Disease <-
         # definitions and the bounds rule (.exposure_bounds_key()), so both
         # are part of its key: a cached PARF drawn under other definitions,
         # or before minq became inclusive (2026-11-18), can never match.
+        # The random-number addressing rule (.RNG_SEED_RULE, aux_functions.R)
+        # enters too: the PARF pseudo-population is drawn by gen_sp_forPARF()
+        # and set_init_prvl(), whose dqrng seeding moved mc out of pcg64's
+        # stream and into the seed on 2026-11-29, so a PARF built from the old
+        # draws must not be reused. This key is also the PARF snapshot hash in
+        # simulation/parf_generation_record.csv.
         private$chksum <-
           digest(list(
             design_$sim_prm[c(
@@ -184,7 +190,8 @@ Disease <-
             rr_file_checksums,
             rr_lags,
             rr_distributions,
-            .exposure_bounds_key(design_)
+            .exposure_bounds_key(design_),
+            .RNG_SEED_RULE
           ))
 
         private$parf_dir <- file.path(private$root_dir, "simulation", "parf")
@@ -271,7 +278,11 @@ Disease <-
         
         # The .qs holds the DRAWN exposure population, so its key needs the
         # exposure definitions and bounds rule too: without them, deleting the
-        # PARF directories alone rebuilt PARFs from old draws.
+        # PARF directories alone rebuilt PARFs from old draws. The same goes
+        # for the random-number addressing rule (.RNG_SEED_RULE): the draws in
+        # the .qs come from gen_sp_forPARF() and set_init_prvl(). (It sits
+        # before the bounds key so that the key's tail, which
+        # test_exposure_min_value.R pins, is unchanged.)
         tmpfile <- file.path(
           private$parf_dir,
           paste0(
@@ -283,6 +294,7 @@ Disease <-
                 rr_file_checksums_tmp,
                 vapply(private$rr[rr_order_tmp], `[[`, "lag", FUN.VALUE = integer(1)),
                 vapply(private$rr[rr_order_tmp], `[[`, "distribution", FUN.VALUE = character(1)),
+                .RNG_SEED_RULE,
                 .exposure_bounds_key(design_)
               )
             ),
@@ -737,9 +749,11 @@ Disease <-
       #'
       #'   **Common random numbers**: every per-row (`dqrng`) random number
       #'   drawn here belongs to one row of `sp$pop` and is drawn, for all rows
-      #'   at once, straight after a `dqset.seed()` (streams `mc * 10 + 1` for
-      #'   the initial Bernoulli draw, `+ 3` for the within-stratum
-      #'   reallocation, `+ 2` for the duration and `+ 4` for the diagnosis).
+      #'   at once, straight after a `dqset.seed()` (seeds
+      #'   `.dq_seed_for("set_init_prvl", <disease seed>, mc, k)` with `k = 1`
+      #'   for the initial Bernoulli draw, `3` for the within-stratum
+      #'   reallocation, `2` for the duration and `4` for the diagnosis; the
+      #'   identity is hashed into the seed, never passed as pcg64's stream).
       #'   Whether a simulant-year is an initial prevalent case, and its
       #'   duration and diagnosis, therefore depend only on its own inputs and
       #'   on those of the other members of its prevalence stratum (which
@@ -894,8 +908,16 @@ Disease <-
             # prevalent rows, or one stratum after another on a shared stream)
             # let a scenario that edits entrants from sc_year on re-draw the
             # initial prevalence of init_year simulants it never touched.
+            #
+            # Each of the four sites below seeds dqrng from
+            # .dq_seed_for("set_init_prvl", <disease seed>, mc, k), k = 1..4:
+            # a function of the disease, mc and site only, so the draws are
+            # the same in every scenario (CRN). The identity goes in the SEED:
+            # passed as pcg64's stream (`stream = mc * 10 + k`, before
+            # 2026-11-29) it correlated the sites with each other and Monte
+            # Carlo iterations with each other -- see .dq_seed_for().
             dqRNGkind("pcg64")
-            dqset.seed(private$seed, stream = sp$mc * 10 + 1L) # not mc_aggr
+            dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 1L)) # not mc_aggr
             # Nothing below consumes the base-R stream (the uncertainty factor
             # draws through with_random(), which needs .Random.seed to exist
             # and restores it). Seeding here, with the `+ 2L` call below last,
@@ -990,7 +1012,7 @@ Disease <-
               # wrswoR::sample_int_expj() call this replaces, whose single
               # shared stream let a change in any (entrant) stratum re-draw
               # every stratum visited after it -- see select_wrswor_by().
-              dqset.seed(private$seed, stream = sp$mc * 10 + 3L) # not mc_aggr
+              dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 3L)) # not mc_aggr
               sel <- select_wrswor_by(
                 sp$pop,
                 by = strata,
@@ -1005,7 +1027,7 @@ Disease <-
             }
 
             # set duration
-            dqset.seed(private$seed, stream = sp$mc * 10 + 2L) # not mc_aggr
+            dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 2L)) # not mc_aggr
             # No base-R draw follows (see the `+ 1L` call above).
             set.seed(private$seed + sp$mc * 10 + 2L)
             # One uniform per ROW, drawn before anything else touches the
@@ -1066,7 +1088,7 @@ Disease <-
           # diseases used to continue whatever stream the previous disease had
           # left behind.
           dqRNGkind("pcg64")
-          dqset.seed(private$seed, stream = sp$mc * 10 + 4L) # not mc_aggr
+          dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 4L)) # not mc_aggr
           sp$pop[
             get(namprvl) > 0 &
               year >= design_$sim_prm$init_year &
@@ -2594,7 +2616,10 @@ Disease <-
 
         dqRNGkind("pcg64")
         set.seed(private$seed + mc_)
-        dqset.seed(private$seed, mc_)
+        # mc_ goes in the SEED, never in pcg64's stream: dqset.seed(seed, mc_)
+        # correlated the PARF pseudo-population's batches with each other.
+        # See .dq_seed_for() in aux_functions.R.
+        dqset.seed(.dq_seed_for("gen_sp_forPARF", private$seed, mc_))
 
         cm_mean <- as.matrix(
           read_parquet_dt("./inputs/exposure_distributions/exposure_corr_mean/part-0.parquet",),

@@ -283,6 +283,9 @@ private `SynthPop` method `gen_checksum()` from:
   created
 - A digest of the design's whole `exposure_definitions` and the version of the
   exposure-bounds rule (`.EXPOSURE_BOUNDS_RULE`; both since 2026-11-18)
+- The version of the random-number addressing rule (`.RNG_SEED_RULE`, in
+  `R/aux_functions.R`; since 2026-11-29), so a synthpop drawn under an older
+  seeding of `dqrng` is never reused
 
 The synthpop input hash is an aggregate of all file hashes in the
 `pop_estimates_lsoa`, `exposure_distributions`, `mortality`, and
@@ -315,14 +318,20 @@ Each `ExposureEffect` object compiles its `.csvy` source file into
 file's header rather than its filename (`chd~hf.csvy` →
 `rr_chd_prvl~hf_l.fst`). They hold `iteration_n_max` Monte Carlo draws of the
 relative risks. The generation record (`simulation/rr_generation_record.csv`)
-stores the MD5 of the `.csvy` each file was compiled from.
+stores, as `source_hash`, a hash of the MD5 of the `.csvy` each file was
+compiled from together with the version of the random-number addressing rule
+(`.RNG_SEED_RULE`), because the draws depend on how they are seeded as well as
+on the `.csvy`. Before 2026-11-29 it stored the MD5 of the `.csvy` alone, so
+every entry written before then fails the check below once and its files are
+recompiled.
 
 While `Design$new()` loads the exposure effects, each `ExposureEffect`
 recompiles its files when:
 
 1. either file is missing, or
-2. `check_registry_valid()` finds that the MD5 of the `.csvy` differs from the
-   stored `source_hash`, or
+2. `check_registry_valid()` finds that the hash of the `.csvy` and the rule
+   differs from the stored `source_hash` (the `.csvy` or `.RNG_SEED_RULE`
+   changed), or
 3. the compiled ages stop below `ageH`.
 
 Nothing else triggers a recompilation. In particular, raising
@@ -363,6 +372,8 @@ before the simulation starts. The checksum incorporates:
 - the version of the exposure-bounds rule and a digest of the definitions of
   the exposures the PARF population draws (`.PARF_EXPOSURES`), canonicalised
   so that key order or `1` against `1.0` does not change it (since 2026-11-18)
+- the version of the random-number addressing rule (`.RNG_SEED_RULE`; since
+  2026-11-29), because the PARF population is drawn with `dqrng`
 
 `simulation/parf_generation_record.csv` stores the same checksum per disease.
 A change in one of the disease's own RR files, or in one of those design
@@ -380,7 +391,8 @@ with `IMPACTncd$del_parfs()`, which deletes everything in `simulation/parf/`;
 they are regenerated at the next `run()`.
 
 The `.qs` intermediate is named after a narrower hash: the RR files, lags,
-distributions, bounds rule and PARF exposure definitions, but none of the six
+distributions, random-number addressing rule, bounds rule and PARF exposure
+definitions, but none of the six
 design parameters. A PARF regenerated because a design parameter changed
 therefore reuses the PARF population in the existing `.qs`, which was drawn
 for the old `ageL`, `ageH` and `init_year_long`; `del_parfs()` removes the

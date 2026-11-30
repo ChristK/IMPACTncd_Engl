@@ -1247,7 +1247,10 @@ SynthPop <-
         # (.EXPOSURE_BOUNDS_RULE) is code, not data or YAML, so it enters the
         # checksum explicitly: a synthpop drawn under the exclusive lower bound
         # used before 2026-11-18 (no zero alcohol / fruit / veg) can never be
-        # reused under the inclusive one.
+        # reused under the inclusive one. The random-number addressing rule
+        # (.RNG_SEED_RULE, aux_functions.R) enters for the same reason: a
+        # synthpop drawn under dqset.seed(SEED, mc_) -- mc as pcg64's stream,
+        # before 2026-11-29 -- can never be reused under the seed fold.
         locality_years_age_id <-
           digest(
             paste(
@@ -1255,6 +1258,7 @@ SynthPop <-
               fcall,
               inputs_hash,
               .EXPOSURE_BOUNDS_RULE,
+              .RNG_SEED_RULE,
               sep = ",",
               collapse = ","
             ),
@@ -1364,7 +1368,10 @@ SynthPop <-
         SEED <-
           2121870L # sample(1e7, 1) # Hard-coded for reproducibility
         set.seed(SEED + mc_)
-        dqset.seed(SEED, mc_)
+        # mc_ goes in the SEED, never in pcg64's stream: dqset.seed(SEED, mc_)
+        # made the Monte Carlo iterations' synthpops correlated with each
+        # other. See .dq_seed_for() in aux_functions.R and src/counter_rng.h.
+        dqset.seed(.dq_seed_for("synthpop", SEED, mc_))
 
         # Generate synthpops with sociodemographic and exposures information.
 
