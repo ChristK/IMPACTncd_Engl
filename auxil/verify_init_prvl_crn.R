@@ -40,10 +40,14 @@
 #                     arm; parf_deprivation = "scenario": the cached PARF
 #                     table is joined at the forced dimd).
 #   dimd_future_orig  the same forced deprivation as dimd_future, but with the
-#                     default parf_deprivation = "original": the PARF join and
-#                     the initial-prevalence look-up use the pre-scenario
-#                     dimd, which with_original_dimd() swaps in and back out
-#                     again -- a code path neither other arm takes.
+#                     default parf_deprivation = "original". Since GitHub
+#                     issue #12 (2026-12-02) "original" holds the
+#                     pre-scenario dimd for the WHOLE simulation
+#                     (hold_original_dimd()), and this arm changes nothing
+#                     else that the simulation reads (qimd is read only by
+#                     scenario code, and it regenerates no exposures), so it
+#                     is a second NEGATIVE CONTROL: it must equal sc0
+#                     everywhere. (Before that fix it acted from sc_year.)
 #
 # Each non-baseline lifecourse is joined to sc0's on (pid, year) and compared,
 # separately for rows before sc_year ("pre") and from sc_year on ("post"), on
@@ -51,13 +55,15 @@
 # with per-column differing counts and the earliest differing year. The checks
 # below decide the exit status (0 only if every check passes):
 #
-#   A. noop_future == sc0 everywhere: every column, every year, row set
-#      included (CRN negative control).
-#   B. xps_future, dimd_future and dimd_future_orig == sc0 in every column of
+#   A. noop_future and dimd_future_orig == sc0 everywhere: every column,
+#      every year, row set included (CRN negative control; for
+#      dimd_future_orig also the issue-#12 property that "original"
+#      neutralises a dimd rewrite).
+#   B. xps_future and dimd_future == sc0 in every column of
 #      every row before sc_year, row set included. This is the property issue
 #      #8 says is violated, so on UNFIXED code these checks are EXPECTED to
 #      fail.
-#   C. the same three DIFFER from sc0 from sc_year on (positive control: the
+#   C. the same two DIFFER from sc0 from sc_year on (positive control: the
 #      scenarios genuinely act, so B cannot pass vacuously). C looks only at
 #      the OUTCOME columns (*_prvl, *_dgns, cms*, all_cause_mrtl) and at the
 #      row set (a death that moved), not at every column: its job is to show
@@ -246,7 +252,10 @@ MARKER   <- file.path(BASE_DIR, ".verify_init_prvl_crn")
 
 MC          <- 1:2  # Monte Carlo iterations (integer, as run() requires)
 SCENARIOS   <- c("noop_future", "xps_future", "dimd_future", "dimd_future_orig")
-ACTIVE_SCN  <- c("xps_future", "dimd_future", "dimd_future_orig") # they act
+ACTIVE_SCN  <- c("xps_future", "dimd_future") # they act
+# Must equal sc0 everywhere. dimd_future_orig is one since issue #12: under
+# parf_deprivation = "original" a dimd rewrite no longer reaches the simulation.
+NULL_SCN    <- c("noop_future", "dimd_future_orig")
 PARF_DEPRIVATION <- c(
   noop_future = "original", xps_future = "original",
   dimd_future = "scenario", dimd_future_orig = "original"
@@ -1035,14 +1044,14 @@ for (scn in SKIPPED_SCN) {
 }
 SC_LONG <- 2000L + SC_YEAR_SHORT
 
-# A. negative control
-if ("noop_future" %in% CMP_SCN) for (mc_ in MC) {
-  s <- summary_dt[scenario == "noop_future" & mc == mc_]
+# A. negative controls
+for (scn in intersect(NULL_SCN, CMP_SCN)) for (mc_ in MC) {
+  s <- summary_dt[scenario == scn & mc == mc_]
   say(clean(s), sprintf(
-    "A. noop_future == sc0 in every row, column and year (mc %d)%s", mc_,
+    "A. %-16s == sc0 in every row, column and year (mc %d)%s", scn, mc_,
     if (clean(s)) "" else if (nrow(s) == 0L) " -- no rows compared" else
       paste0(" -- differing: ", paste(unique(by_col[
-        scenario == "noop_future" & mc == mc_ & n_diff > 0L, column]),
+        scenario == scn & mc == mc_ & n_diff > 0L, column]),
         collapse = ", "))
   ))
 }

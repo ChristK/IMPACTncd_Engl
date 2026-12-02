@@ -314,43 +314,58 @@ Simulation <-
       #' @description Updates the primary prevention policy scenario
       #' @param method a function with synthpop as an argument that models the primary prevention policy.
       #' @param parf_deprivation Either `"original"` (default) or `"scenario"`.
-      #'   Only consulted when the scenario rewrites `dimd`; see Details.
+      #'   Which deprivation decile (`dimd`) the NON-MODELLED part of the
+      #'   deprivation gradient runs on. Only consulted when the scenario
+      #'   rewrites `dimd`; see Details.
       #' @details If the scenario function changes a simulant's deprivation
-      #'   (`dimd`/`qimd`) -- e.g. to model a deprivation-reduction policy -- the
-      #'   forced values drive the simulation (they are live covariates for
-      #'   disease incidence/duration and the smoking model), but every OUTPUT
-      #'   (lifecourse, summaries, tables, equity indices and exposure tables) is
-      #'   stratified by each simulant's ORIGINAL, pre-scenario deprivation. The
-      #'   original is snapshotted before the scenario runs and restored after
-      #'   the simulation, automatically; scenarios that do not touch
-      #'   `dimd`/`qimd` are unaffected.
+      #'   (`dimd`/`qimd`) -- e.g. to model a deprivation-reduction policy --
+      #'   every OUTPUT (lifecourse, summaries, tables, equity indices and
+      #'   exposure tables) is still stratified by each simulant's ORIGINAL,
+      #'   pre-scenario deprivation. The original is snapshotted before the
+      #'   scenario runs and restored after the simulation, automatically;
+      #'   scenarios that do not touch `dimd`/`qimd` are unaffected.
       #'
-      #'   `parf_deprivation` selects which of the two channels a
-      #'   deprivation-change scenario acts on. The model keys them on different
-      #'   variables:
+      #'   The model keys the two halves of the deprivation gradient on
+      #'   different variables, and `parf_deprivation` selects which of them a
+      #'   deprivation-change scenario acts on:
       #'
       #'   - **`qimd`** keys every exposure distribution table and the smoking
       #'     sub-model (`simsmok`). It is the **modelled** channel: rewriting it
-      #'     regenerates each simulant's risk factors from the target
-      #'     quintile's distributions.
-      #'   - **`dimd`** keys the cached PARF table, whose `p0` (background
-      #'     incidence) and `m0` (background disease mortality) carry the
-      #'     *observed*, decile-specific rates -- i.e. the part of the
-      #'     deprivation gradient the modelled risk factors do **not** explain.
-      #'     `dimd` also predicts stochastic disease duration in `simcpp`.
+      #'     (and regenerating the exposures, which the scenario function does)
+      #'     gives each simulant the target quintile's risk factors. It acts
+      #'     under either setting.
+      #'   - **`dimd`** keys everything **non-modelled**, i.e. the part of the
+      #'     deprivation gradient the modelled risk factors do not explain: the
+      #'     cached PARF table, whose `p0` (background incidence) and `m0`
+      #'     (background disease mortality) carry the *observed*,
+      #'     decile-specific rates; initial prevalence; the observed incidence
+      #'     and case-fatality rates and the per-decile calibration factors
+      #'     applied to them; the disease-on-disease relative risks stratified
+      #'     by deprivation; and stochastic disease duration in `simcpp`.
+      #'     Nothing in the modelled channel reads `dimd`.
       #'
-      #'   With `"original"` (the default) the PARF table is joined at the
-      #'   simulant's pre-scenario `dimd`, so only the modelled exposures move:
-      #'   the non-modelled gradient is left intact. With `"scenario"` the join
-      #'   uses the `dimd` the scenario forced, so the non-modelled gradient is
-      #'   transferred as well, and the counterfactual becomes "as if this
-      #'   simulant had always lived in the target decile" for both explained
-      #'   and unexplained risk.
+      #'   With `"original"` (the default) every one of those `dimd` consumers
+      #'   sees the simulant's pre-scenario decile: the forced `dimd` is put
+      #'   back straight after the scenario function returns, so only the
+      #'   modelled exposures move and the non-modelled gradient is left
+      #'   intact. A scenario that rewrites `dimd` and `qimd` then gives exactly
+      #'   the same result as one that rewrites `qimd` alone. With `"scenario"`
+      #'   the forced `dimd` is kept for the whole simulation, so the
+      #'   non-modelled gradient is transferred as well, and the counterfactual
+      #'   becomes "as if this simulant had always lived in the target decile"
+      #'   for both explained and unexplained risk. The secondary-prevention
+      #'   scenario sees the same `dimd` as the simulation.
       #'
       #'   This is a modelling choice, not a technical detail, which is why it
-      #'   is stated here rather than inferred from the order in which
-      #'   `gen_parf()` happens to be called. Setting it has no effect at all on
-      #'   a scenario that leaves `dimd` alone.
+      #'   is stated here rather than inferred from call order. Setting it has
+      #'   no effect at all on a scenario that leaves `dimd` alone.
+      #'
+      #'   Before 2026-12-02 (GitHub issue #12), `"original"` held only the
+      #'   PARF join and initial prevalence at the original decile, while the
+      #'   calibration factors, the directly looked-up rates, the relative
+      #'   risks and disease duration followed the forced one; results of
+      #'   `"original"` runs that rewrote `dimd` made before then are not
+      #'   comparable with later ones.
       #' @return The invisible self for chaining.
       update_primary_prevention_scn = function(
         method,
@@ -366,8 +381,10 @@ Simulation <-
       },
 
       # get_parf_deprivation ----
-      #' @description Which deprivation stratum the cached PARF table is joined
-      #'   at for the current primary prevention scenario.
+      #' @description Which deprivation decile drives the non-modelled channel
+      #'   (the cached PARF table and every other `dimd`-keyed input) for the
+      #'   current primary prevention scenario. See
+      #'   `update_primary_prevention_scn()`.
       #' @return `"original"` or `"scenario"`.
       get_parf_deprivation = function() {
         private$parf_deprivation
@@ -3661,15 +3678,16 @@ Simulation <-
         # message("Updating weights finished")
 
         # Snapshot the pre-scenario (ORIGINAL) deprivation. Scenarios may force
-        # dimd/qimd to model deprivation-change policies. Those forced values
-        # must keep driving the simulation -- dimd/qimd are live covariates for
-        # disease incidence/duration (IMPACTncd_sim.cpp) and the smoking model
-        # (simsmok.cpp) -- but ALL outputs are stratified by each simulant's
-        # ORIGINAL deprivation. We therefore save the original dimd here (before
-        # any scenario runs) and restore it after simcpp(), just before export.
-        # Only dimd is stored: qimd is the standard decile->quintile collapse of
-        # dimd, so it is recreated from the restored dimd at that point. This is
-        # a no-op for scenarios that do not touch deprivation.
+        # dimd/qimd to model deprivation-change policies. A forced qimd drives
+        # the MODELLED channel (exposure tables, simsmok); a forced dimd drives
+        # the NON-MODELLED channel only if parf_deprivation = "scenario" -- under
+        # "original" hold_original_dimd() puts the original decile back straight
+        # after the scenario (see there). Either way ALL outputs are stratified
+        # by each simulant's ORIGINAL deprivation: the original dimd saved here
+        # (before any scenario runs) is restored after simcpp(), just before
+        # export. Only dimd is stored: qimd is the standard decile->quintile
+        # collapse of dimd, so it is recreated from the restored dimd at that
+        # point. This is a no-op for scenarios that do not touch deprivation.
         sp$pop[, dimd_orig := dimd]
 
         # Row identity before the scenario, checked after it (see below). Deep
@@ -3736,6 +3754,25 @@ Simulation <-
         }
         rm(pid_pre_scn, year_pre_scn)
 
+        # Which deprivation the NON-MODELLED channel runs on (GitHub issue #12).
+        # Every dimd consumer from here to the end of simcpp() is non-modelled:
+        # the PARF join (p0/m0) and initial prevalence below, the observed
+        # incidence / case-fatality rates and their per-decile calibration
+        # factors (set_incd_prb/set_mrtl_prb), the dimd-stratified
+        # disease-on-disease RRs (set_rr) and stochastic disease duration
+        # (simcpp). The modelled channel is keyed on qimd and is left exactly
+        # as the scenario set it. So the choice is applied ONCE, here:
+        # "original" (the default) puts each simulant's pre-scenario dimd back
+        # for the whole rest of the run, which makes a dimd + qimd rewrite
+        # identical to a qimd-only one; "scenario" keeps the forced dimd, so
+        # the non-modelled gradient moves too. A no-op that leaves sp$pop
+        # untouched whenever the scenario did not change dimd. See
+        # ?Simulation (update_primary_prevention_scn) and hold_original_dimd().
+        # (Until 2026-12-02 only gen_parf + set_init_prvl were held at the
+        # original decile, so "original" paired the original decile's p0/m0
+        # with the forced decile's calibration factors and rates.)
+        hold_original_dimd(sp$pop, private$parf_deprivation)
+
         # gen_parf + set_init_prvl run AFTER the primary-prevention scenario
         # so that initial disease prevalence reflects the scenario world.
         # set_init_prvl internally buffers year == init_year columns with
@@ -3744,40 +3781,16 @@ Simulation <-
         #
         # gen_parf() does not recompute anything from the scenario's exposures:
         # it reads the cached PARF table and joins it onto sp$pop with
-        # `on = .NATURAL`, and `dimd` is one of those natural keys. The payload
-        # p0 = mu * (1 - parf) and m0 = mu_mrtl * (1 - parf_mrtl) therefore
-        # carry the OBSERVED, decile-specific incidence and mortality levels --
-        # the part of the deprivation gradient the modelled risk factors do not
-        # explain. Because this join happens after the scenario, a scenario
-        # that rewrites dimd would otherwise hand every simulant the target
-        # decile's background risk as an unavoidable side effect, i.e. move the
-        # non-modelled gradient whether or not that was intended.
-        #
-        # So the stratum is chosen explicitly. "original" (the default) joins
-        # at the pre-scenario dimd snapshotted above, leaving the non-modelled
-        # gradient intact so that only the regenerated exposures act;
-        # "scenario" keeps the forced dimd and transfers the non-modelled
-        # gradient too. See ?Simulation and update_primary_prevention_scn().
-        #
-        # The swap also covers set_init_prvl(), which is chained onto the same
-        # call and looks prevalence up by dimd: initial prevalence must sit on
-        # the same side of the modelled/non-modelled split as the incidence it
-        # seeds. It is a no-op whenever the scenario left dimd untouched, so
-        # scenarios that do not model deprivation change are unaffected.
-        # The scenario's dimd is restored on the way out -- including if a
-        # disease throws -- so from the next statement on it is a live
-        # covariate again (set_rr/set_incd_prb below, and stochastic disease
-        # duration in simcpp), exactly as before this swap existed.
-        with_original_dimd(sp$pop, private$parf_deprivation, {
-          lapply(self$design$diseases, function(x) {
-            if (self$design$sim_prm$logs) {
-              print(x$name)
-            }
-            x$gen_parf(sp, self$design, self$design$diseases)$set_init_prvl(
-              sp = sp,
-              design_ = self$design
-            )
-          })
+        # `on = .NATURAL`, and `dimd` is one of those natural keys, so p0/m0
+        # come from whichever decile hold_original_dimd() left in dimd above.
+        lapply(self$design$diseases, function(x) {
+          if (self$design$sim_prm$logs) {
+            print(x$name)
+          }
+          x$gen_parf(sp, self$design, self$design$diseases)$set_init_prvl(
+            sp = sp,
+            design_ = self$design
+          )
         })
 
         lapply(self$design$diseases, function(x) {
@@ -3844,7 +3857,8 @@ Simulation <-
         sp$pop[, pid_mrk := mk_new_simulant_markers(pid)]
 
         # Restore the ORIGINAL (pre-scenario) deprivation for ALL outputs. The
-        # forced dimd/qimd have already driven the simulation (simcpp above);
+        # forced qimd -- and, under parf_deprivation = "scenario", the forced
+        # dimd -- have already driven the simulation (simcpp above);
         # from here on every export path -- the ESP weights below, export_xps()
         # (which reads qimd straight from sp$pop), the lifecourse parquet and
         # hence every summary / table / equity index -- uses the simulant's
