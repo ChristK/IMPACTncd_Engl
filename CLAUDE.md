@@ -87,6 +87,14 @@ compiled RR tables are judged fresh ONLY by `source_hash` in the tracked
 directories), so a record committed before the matching tables are published makes stale
 tables read as fresh — publish the Zenodo version (and the data image built from it)
 first, then commit/push the records.
+**Zenodo v1.0.3** (2026-12-02, DOI `10.5281/zenodo.24751581`) is such a re-sync: the 22
+PARFs and `rr.zip` regenerated for 70023aa's `.RNG_SEED_RULE` (v1.0.2's were keyed
+without it, so every fresh setup — and every `--rm` container — rebuilt them), the 68
+input archives carried over unchanged. Generated with main's code in an isolated fresh
+root from the published inputs; draft re-downloaded and matched file by file (316/316);
+a fresh root with the published archives regenerates nothing; Docker data image
+`data.impactncdengl:1.0.3` (= `:latest`) built from it, then the records committed.
+Work record (scripts + logs): `claude_process/release_2026-12-02/` (gitignored).
 
 ### Running Simulations
 ```r
