@@ -73,6 +73,21 @@ IMPACTncd$zenodo_download_all()   # inputs + PARFs/RR (~13 GB)
 See `vignette("zenodo_data_management")`. Data managers upload new versions with
 `zenodo_upload_all(version = "...", publish = TRUE)` (requires `ZENODO_TOKEN`).
 
+**Re-syncing PARF and RR caches (`zenodo_resync_simulation()`).** When a code change
+re-keys the caches (as 70023aa's `.RNG_SEED_RULE` did for both), publish a new version
+with `directories = c("parf", "rr")`: inputs are carried over server-side, only the
+regenerated archives upload. Until 2026-12-02 the method selected the imported old
+archives with `^(<dirs>)_`, which never matched **`rr.zip`** (a directory without
+subfolders is archived as `<dir>.zip`), so an RR re-sync kept the old archive, skipped
+the upload and stopped at the publish gate with a half-made draft; `.sim_archive_regex()`
+now matches `<dir>.zip` and `<dir>_<prefix>.zip` (`test_zenodo_resync_targets.R`, which
+runs the real method against a fake v1.0.2-shaped manager). **Order matters for RR:**
+compiled RR tables are judged fresh ONLY by `source_hash` in the tracked
+`simulation/rr_generation_record.csv` (their file names carry no key, unlike PARF
+directories), so a record committed before the matching tables are published makes stale
+tables read as fresh — publish the Zenodo version (and the data image built from it)
+first, then commit/push the records.
+
 ### Running Simulations
 ```r
 source("global.R")

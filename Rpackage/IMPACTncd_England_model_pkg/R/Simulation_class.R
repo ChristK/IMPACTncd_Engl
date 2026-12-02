@@ -2542,7 +2542,11 @@ Simulation <-
       #' @param simulation_base Character. Path to the simulation directory.
       #'   Default \code{"./simulation"}.
       #' @param directories Character vector of simulation subdirectories to
-      #'   re-sync. Default \code{c("parf")}.
+      #'   re-sync. Default \code{c("parf")}; use \code{c("parf", "rr")} when
+      #'   the compiled RR tables changed too. A directory's archives are
+      #'   recognised whether named \code{<dir>.zip} (no subfolders, e.g.
+      #'   \code{rr.zip}) or \code{<dir>_<prefix>.zip} (e.g.
+      #'   \code{parf_PARF_af.zip}).
       #' @param exclude_file_patterns Character vector of regex patterns for
       #'   files to exclude from the new archives. The default also excludes
       #'   \code{.qs} so stale pre-parquet PARF files are not re-uploaded.
@@ -2583,7 +2587,9 @@ Simulation <-
         }
         mgr <- private$zenodo_manager
         logs <- isTRUE(self$design$sim_prm$logs)
-        pat <- paste0("^(", paste(directories, collapse = "|"), ")_")
+        # Archive names of the target directories: `<dir>.zip` (no subfolders,
+        # e.g. rr.zip) or `<dir>_<prefix>.zip` (grouped, e.g. parf_PARF_af.zip).
+        pat <- .sim_archive_regex(directories)
 
         # 1. New-version draft (empty on InvenioRDM).
         mgr$create_new_version(version, delete_previous_files = TRUE)

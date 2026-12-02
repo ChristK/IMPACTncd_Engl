@@ -2835,3 +2835,36 @@ ZenodoAssetManager <- R6::R6Class(
     }
   )
 )
+
+# .sim_archive_regex ----
+#' Regex matching the Zenodo archive names of simulation directories
+#'
+#' `create_input_archives()` names the archive of a directory WITHOUT
+#' subfolders after the directory itself (`simulation/rr` -> `rr.zip`) and the
+#' grouped archives of a directory WITH subfolders `<dir>_<prefix>.zip`
+#' (`simulation/parf` -> `parf_PARF_af.zip`, ...). The regex matches both forms
+#' and nothing else (case-sensitively, so the input archive `RR.zip` of
+#' `inputs/RR` would not match `rr`).
+#'
+#' Used by `Simulation$zenodo_resync_simulation()` to find the imported old
+#' archives it must delete before uploading the regenerated ones (an upload
+#' skips a name that already exists). Until 2026-12-02 that pattern was
+#' `^(<dirs>)_`, which never matched `rr.zip`: re-syncing `rr` kept the old
+#' archive, skipped the new upload, and stopped at the publish gate with a
+#' half-made draft.
+#'
+#' @param directories Character vector of simulation subdirectory names
+#'   (e.g. `c("parf", "rr")`).
+#' @return A single regular expression.
+#' @keywords internal
+#' @noRd
+.sim_archive_regex <- function(directories) {
+  if (!is.character(directories) || length(directories) < 1L ||
+      anyNA(directories) || !all(nzchar(directories))) {
+    stop("'directories' must be a non-empty character vector without NA or \"\".",
+         call. = FALSE)
+  }
+  # Escape regex metacharacters so a directory name is matched literally.
+  esc <- gsub("([][\\\\.|()^${}*+?])", "\\\\\\1", directories)
+  paste0("^(", paste(esc, collapse = "|"), ")(_[^/]*)?\\.zip$")
+}

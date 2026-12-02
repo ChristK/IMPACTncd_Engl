@@ -2214,7 +2214,11 @@ changed archives while carrying every other file over server-side.
       \item{\code{simulation_base}}{Character. Path to the simulation directory.
 Default \code{"./simulation"}.}
       \item{\code{directories}}{Character vector of simulation subdirectories to
-re-sync. Default \code{c("parf")}.}
+re-sync. Default \code{c("parf")}; use \code{c("parf", "rr")} when
+the compiled RR tables changed too. A directory's archives are
+recognised whether named \code{<dir>.zip} (no subfolders, e.g.
+\code{rr.zip}) or \code{<dir>_<prefix>.zip} (e.g.
+\code{parf_PARF_af.zip}).}
       \item{\code{exclude_file_patterns}}{Character vector of regex patterns for
 files to exclude from the new archives. The default also excludes
 \code{.qs} so stale pre-parquet PARF files are not re-uploaded.}
