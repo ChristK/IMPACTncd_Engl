@@ -635,7 +635,27 @@ roxygen2::roxygenise("Rpackage/IMPACTncd_England_model_pkg")
 ./docker_setup/setup_user_docker_env.sh          # Interactive setup
 ./docker_setup/setup_dev_docker_env.sh           # Developer setup with mounted source
 ./docker_setup/docker_build_push.sh Dockerfile.IMPACTncdENGL --push  # Build/push images
+./docker_setup/docker_build_push.sh Dockerfile.IMPACTncdENGL --commit origin/main  # a named commit
 ```
+
+**`docker_build_push.{sh,ps1}` build ONE named commit (2026-12-02).** `--commit` /
+`-Commit <ref>` (default `HEAD`): the build context AND the Dockerfile both come from
+`git archive <commit>` — until then the context was `git archive HEAD` but `-f` read the
+**working-tree** Dockerfile, so context and recipe could come from different commits, and
+the prerequisite context was the working tree itself (untracked files included). Every
+image is labelled `org.opencontainers.image.revision=<full sha>` (+ `.source`); an image
+without it shows the label **inherited from `rocker/r-ver`** (`ca1defcc…`, a
+rocker-versioned2 commit — the local `:main` of 2026-10-23 is an example), so a revision
+label must always be checked against this repo, not just read. CI images carry no label
+either, but keep the clone's `.git`: `git -C /IMPACTncd_England log -1` inside the image
+names the commit, and the BuildKit provenance's `vcs:revision` names the commit whose
+Dockerfile CI used. Unknown/mistyped options, a missing value, a second Dockerfile, an
+unresolvable commit or a Dockerfile absent at it are errors before Docker is contacted
+(the `.ps1` needs `[CmdletBinding()]` for this). The `.ps1` now also derives the image
+name from the Dockerfile (it used a fixed `impactncd-england-r-prerequisite` for every
+image), keeps tag case, reads `.env` always and forwards `PREREQ_IMAGE`/`DATA_IMAGE`.
+Tests (offline, fake docker on PATH, run in a throwaway clone):
+`auxil/test_docker_build_push.sh [--variant sh|ps1]`.
 
 **Three-layer images** (build in order): `prerequisite` (R env) → `data`
 (prerequisite + ~13GB Zenodo data) → `impactncdengl` (data + model code). The

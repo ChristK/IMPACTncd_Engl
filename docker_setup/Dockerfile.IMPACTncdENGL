@@ -130,7 +130,12 @@ CMD ["/bin/bash"]
 #   ./docker_build_push.sh Dockerfile.data.IMPACTncdENGL           # 2. Zenodo data
 #   ./docker_build_push.sh Dockerfile.IMPACTncdENGL                # 3. + code (this)
 #   ./docker_build_push.sh Dockerfile.IMPACTncdENGL --push         # 3. + push
-#   ./docker_build_push.sh Dockerfile.IMPACTncdENGL --source-method git
+#   ./docker_build_push.sh Dockerfile.IMPACTncdENGL --commit origin/main  # a named commit
+# docker_build_push.sh always builds with SOURCE_METHOD=copy from `git archive
+# <commit>` (default HEAD), takes THIS Dockerfile from the same commit, and labels
+# the image org.opencontainers.image.revision=<sha>. SOURCE_METHOD=git is what
+# the CI uses (it clones the pushed branch's tip inside the build; it has no
+# script option).
 #
 # Run:
 #   docker run -it --name test impactncdengl /bin/bash

@@ -545,6 +545,9 @@ cd docker_setup
 # 3. Model image (code on top of the data; no Zenodo re-download)
 ./docker_build_push.sh Dockerfile.IMPACTncdENGL
 
+# ...from a named commit instead of HEAD, e.g. exactly what GitHub's main holds
+./docker_build_push.sh Dockerfile.IMPACTncdENGL --commit origin/main
+
 # Build and push the model image to Docker Hub (requires DOCKERHUB_USERNAME / DOCKERHUB_TOKEN)
 ./docker_build_push.sh Dockerfile.IMPACTncdENGL --push
 ```
@@ -614,7 +617,7 @@ IMPACTncd$zenodo_connect()       # anonymous, defaults to the published record
 IMPACTncd$zenodo_download_all()
 ```
 
-The **bash** `docker_build_push.sh` derives the image name from the Dockerfile filename, so the local commands above produce `prerequisite.impactncdengl:local`, `data.impactncdengl:local`, and `impactncdengl:local` — the defaults the `ARG`-based `FROM` lines (`DATA_IMAGE` / `PREREQ_IMAGE`, above) and `setup_user_docker_env.{sh,ps1}` expect. The **PowerShell** `docker_build_push.ps1` currently defaults `-ImageName` to a fixed value and lowercases tags — on Windows pass `-ImageName` explicitly (e.g. `-ImageName impactncdengl`), and note that branch-tagged data builds (`build_push_data.sh`) are bash-only.
+Both `docker_build_push.sh` and `docker_build_push.ps1` derive the image name from the Dockerfile filename, so the local commands above produce `prerequisite.impactncdengl:local`, `data.impactncdengl:local`, and `impactncdengl:local` — the defaults the `ARG`-based `FROM` lines (`DATA_IMAGE` / `PREREQ_IMAGE`, above) and `setup_user_docker_env.{sh,ps1}` expect. Both lowercase the image **name** (Docker requires it) and keep the **tag**'s case. Branch-tagged data builds (`build_push_data.sh`) are bash-only.
 
 #### If the model build fails with `blob ... not found` (containerd GC race)
 
@@ -637,16 +640,38 @@ This mirrors `Dockerfile.IMPACTncdENGL` step-for-step (merge code over the data 
 ### Build script options
 
 ```
-docker_build_push.sh <Dockerfile> [--image-name <name>] [--image-tag <tag>] [--push]
-docker_build_push.ps1 <Dockerfile> [-ImageName <name>] [-ImageTag <tag>] [-Push]
+docker_build_push.sh <Dockerfile> [--commit <ref>] [--image-name <name>] [--image-tag <tag>] [--push]
+docker_build_push.ps1 <Dockerfile> [-Commit <ref>] [-ImageName <name>] [-ImageTag <tag>] [-Push]
 ```
 
 | Option | Description |
 |---|---|
-| `<Dockerfile>` | Required. Dockerfile to build. |
+| `<Dockerfile>` | Required. A Dockerfile **name** in `docker_setup/` (read from the commit, not from disk). |
+| `--commit` / `-Commit` | Commit, branch or tag to build from (default: `HEAD`). |
 | `--image-name` / `-ImageName` | Image name (default: derived from Dockerfile filename, lowercased). |
-| `--image-tag` / `-ImageTag` | Image tag (default: `local`). |
+| `--image-tag` / `-ImageTag` | Image tag (default: `local`; case is kept). |
 | `--push` / `-Push` | Push to Docker Hub after a successful build. |
+
+**What is built.** Both the build context and the Dockerfile come from
+`git archive <commit>` — the repository root for the data and model images, its
+`docker_setup/` folder for the prerequisite — never from the working tree, so
+uncommitted edits, untracked files (`.env` included) and a Dockerfile edited since the
+commit cannot reach the image. Every image is labelled
+`org.opencontainers.image.revision=<full commit sha>` (and
+`org.opencontainers.image.source`), so `docker inspect` names its exact commit.
+Without that label an image shows the value **inherited from the `rocker/r-ver` base**,
+which names a rocker-versioned2 commit, not one of this repository. The script warns
+when the commit is on no remote-tracking branch: an image pushed from a local-only commit
+names a revision nobody else can check out — use e.g. `--commit origin/main`.
+
+**Errors, not guesses.** A mistyped or unknown option (`--comit`, `-Comit`), a missing
+option value, a second Dockerfile, a commit that does not resolve, or a Dockerfile that
+does not exist at the commit stops the script before Docker is contacted (exit 2 for the
+bash script's usage errors). The PowerShell script uses `[CmdletBinding()]`; without it,
+PowerShell silently collects unknown parameters in `$args`.
+
+Offline tests (fake `docker` on `PATH`, nothing is built or pushed):
+`auxil/test_docker_build_push.sh [--variant sh|ps1]`.
 
 Push credentials come from the environment or a `.env` file alongside the script:
 ```
