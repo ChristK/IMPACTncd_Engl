@@ -44,9 +44,23 @@ RUN if [ "$SOURCE_METHOD" = "copy" ]; then \
 
 # Git method: clone the code into a temp dir, then merge over the data layer.
 # (This will be dynamically updated by GitHub Actions to clone the correct branch.)
+# GIT_COMMIT pins the clone to ONE commit (CI passes ${{ github.sha }} and labels
+# the image org.opencontainers.image.revision with the same sha). Without it the
+# clone takes the branch tip AT BUILD TIME, which can be a later push than the
+# one that triggered the build -- so the label and the code could disagree. A
+# commit that is not in the clone (e.g. force-pushed away) FAILS the build rather
+# than shipping another commit's code. Empty = branch tip (the old behaviour).
+# The clone's .git ships in the image, so `git -C /IMPACTncd_England log -1`
+# names the commit too.
+ARG GIT_COMMIT=
 RUN if [ "$SOURCE_METHOD" = "git" ]; then \
         echo "Git method: cloning code over the data layer" && \
         git clone https://github.com/ChristK/IMPACTncd_Engl.git /tmp/repo && \
+        if [ -n "$GIT_COMMIT" ]; then \
+            git -C /tmp/repo -c advice.detachedHead=false checkout --detach "$GIT_COMMIT" && \
+            test "$(git -C /tmp/repo rev-parse HEAD)" = "$(git -C /tmp/repo rev-parse "${GIT_COMMIT}^{commit}")"; \
+        fi && \
+        echo "Cloned commit: $(git -C /tmp/repo rev-parse HEAD)" && \
         rm -rf /tmp/repo/scenarios && \
         cp -a /tmp/repo/. /IMPACTncd_England/ && \
         rm -rf /tmp/repo && \
@@ -134,8 +148,8 @@ CMD ["/bin/bash"]
 # docker_build_push.sh always builds with SOURCE_METHOD=copy from `git archive
 # <commit>` (default HEAD), takes THIS Dockerfile from the same commit, and labels
 # the image org.opencontainers.image.revision=<sha>. SOURCE_METHOD=git is what
-# the CI uses (it clones the pushed branch's tip inside the build; it has no
-# script option).
+# the CI uses (it clones inside the build, pinned to the pushed commit with
+# GIT_COMMIT, and sets the same label; it has no script option).
 #
 # Run:
 #   docker run -it --name test impactncdengl /bin/bash

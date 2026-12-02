@@ -186,6 +186,15 @@ jobs:
       # - Tags with branch name for branch-specific image versions
       # - Uses the main application Dockerfile
       # - Sets SOURCE_METHOD=git to use git clone approach
+      # - Pins the clone to the commit that triggered this run (GIT_COMMIT =
+      #   github.sha) and labels the image with that same commit. Without the
+      #   pin the in-build clone took the branch tip AT BUILD TIME (possibly a
+      #   later push); without the label the image INHERITED
+      #   org.opencontainers.image.revision from its base (rocker/r-ver's
+      #   rocker-versioned2 commit, or -- since docker_build_push.sh labels the
+      #   data image -- the data image's commit), naming the wrong commit.
+      #   github.sha is a 40-hex commit id, not user-controlled text, so using
+      #   it in `with:` inputs carries no injection risk (cf. STEP 3c).
       - name: Build and push Docker image
         uses: docker/build-push-action@v7
         with:
@@ -197,6 +206,10 @@ jobs:
           build-args: |
             SOURCE_METHOD=git
             DATA_IMAGE=${{ env.DATA_IMAGE }}
+            GIT_COMMIT=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
 # =============================================================================
 # WORKFLOW COMPLETION AND OUTCOMES:

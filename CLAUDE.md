@@ -669,10 +669,17 @@ the prerequisite context was the working tree itself (untracked files included).
 image is labelled `org.opencontainers.image.revision=<full sha>` (+ `.source`); an image
 without it shows the label **inherited from `rocker/r-ver`** (`ca1defcc…`, a
 rocker-versioned2 commit — the local `:main` of 2026-10-23 is an example), so a revision
-label must always be checked against this repo, not just read. CI images carry no label
-either, but keep the clone's `.git`: `git -C /IMPACTncd_England log -1` inside the image
-names the commit, and the BuildKit provenance's `vcs:revision` names the commit whose
-Dockerfile CI used. Unknown/mistyped options, a missing value, a second Dockerfile, an
+label must always be checked against this repo, not just read. The trap moves up a layer
+once the data image is labelled: the first CI `:main` built on `data.impactncdengl:1.0.3`
+(a4998e2) inherited the DATA image's label (6ea8ad9). Since 2026-12-02 the model CI
+(`build_push_impactncdengl.yml`) passes `GIT_COMMIT=${{ github.sha }}` — the Dockerfile's
+git method checks that exact commit out (before, the in-build clone took the branch tip AT
+BUILD TIME, possibly a later push; a commit missing from the clone now fails the build)
+— and labels the image with the same sha. CI images also keep the clone's `.git`
+(`git -C /IMPACTncd_England log -1` inside the image). Not yet labelled:
+`build_model_via_commit.sh` images (they inherit the data image's label) and the CI
+prerequisite image (rocker's) — editing that workflow re-triggers a prerequisite
+rebuild, so it was left alone. Unknown/mistyped options, a missing value, a second Dockerfile, an
 unresolvable commit or a Dockerfile absent at it are errors before Docker is contacted
 (the `.ps1` needs `[CmdletBinding()]` for this). The `.ps1` now also derives the image
 name from the Dockerfile (it used a fixed `impactncd-england-r-prerequisite` for every
