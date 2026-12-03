@@ -748,8 +748,10 @@ weighted_quantile <- function(x, w, probs) {
 #     initial-prevalence look-up in set_init_prvl(), the observed incidence and
 #     case-fatality rates (`mu`, `mu1`, `mu2`) looked up in set_incd_prb() and
 #     set_mrtl_prb(), the per-decile calibration factors `clbfctr` both of them
-#     join, the 72 disease-on-disease RR tables stratified by `dimd`
-#     (set_rr()), and the stochastic disease-duration predictor in simcpp.
+#     join, the mortality calibration multiplier `mrtl_clbr` (looked up in
+#     run_sim() right after this function), the 72 disease-on-disease RR
+#     tables stratified by `dimd` (set_rr()), and the stochastic
+#     disease-duration predictor in simcpp.
 #     Nothing in the modelled channel reads `dimd` (no exposure table is keyed
 #     on it, and simsmok reads `qimd` only).
 # So "the non-modelled gradient stays where it was" means exactly "`dimd` stays

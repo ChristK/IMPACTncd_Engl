@@ -340,8 +340,10 @@ Simulation <-
       #'     (background disease mortality) carry the *observed*,
       #'     decile-specific rates; initial prevalence; the observed incidence
       #'     and case-fatality rates and the per-decile calibration factors
-      #'     applied to them; the disease-on-disease relative risks stratified
-      #'     by deprivation; and stochastic disease duration in `simcpp`.
+      #'     applied to them, including the mortality calibration multiplier
+      #'     (`inputs/mortality/mrtl_clb.fst`); the disease-on-disease
+      #'     relative risks stratified by deprivation; and stochastic disease
+      #'     duration in `simcpp`.
       #'     Nothing in the modelled channel reads `dimd`.
       #'
       #'   With `"original"` (the default) every one of those `dimd` consumers
@@ -363,9 +365,11 @@ Simulation <-
       #'   Before 2026-12-02 (GitHub issue #12), `"original"` held only the
       #'   PARF join and initial prevalence at the original decile, while the
       #'   calibration factors, the directly looked-up rates, the relative
-      #'   risks and disease duration followed the forced one; results of
-      #'   `"original"` runs that rewrote `dimd` made before then are not
-      #'   comparable with later ones.
+      #'   risks and disease duration followed the forced one; and
+      #'   `"scenario"` kept the ORIGINAL decile's mortality calibration
+      #'   multiplier, which was looked up before the scenario ran. Results of
+      #'   runs that rewrote `dimd` made before then, under either setting,
+      #'   are not comparable with later ones.
       #' @return The invisible self for chaining.
       update_primary_prevention_scn = function(
         method,
@@ -3661,14 +3665,9 @@ Simulation <-
         }
 
         sp <- SynthPop$new(mc_, self$design)
-        e <- read_fst("./inputs/mortality/mrtl_clb.fst", as.data.table = TRUE) # mortality calibration
-        lookup_dt(
-          sp$pop,
-          e,
-          check_lookup_tbl_validity = self$design$sim_prm$logs
-        )
-        setnafill(sp$pop, "const", 1, cols = "mrtl_clbr")
-        rm(e)
+        # The mortality calibration (mrtl_clbr) is keyed by dimd, so it is
+        # looked up after the primary scenario, next to hold_original_dimd()
+        # below, not here.
 
         # make pop weight available to scenarios
         # message("Updating weights")
@@ -3756,12 +3755,13 @@ Simulation <-
 
         # Which deprivation the NON-MODELLED channel runs on (GitHub issue #12).
         # Every dimd consumer from here to the end of simcpp() is non-modelled:
-        # the PARF join (p0/m0) and initial prevalence below, the observed
-        # incidence / case-fatality rates and their per-decile calibration
-        # factors (set_incd_prb/set_mrtl_prb), the dimd-stratified
-        # disease-on-disease RRs (set_rr) and stochastic disease duration
-        # (simcpp). The modelled channel is keyed on qimd and is left exactly
-        # as the scenario set it. So the choice is applied ONCE, here:
+        # the mortality calibration multiplier mrtl_clbr just below, the PARF
+        # join (p0/m0) and initial prevalence, the observed incidence /
+        # case-fatality rates and their per-decile calibration factors
+        # (set_incd_prb/set_mrtl_prb), the dimd-stratified disease-on-disease
+        # RRs (set_rr) and stochastic disease duration (simcpp). The modelled
+        # channel is keyed on qimd and is left exactly as the scenario set it.
+        # So the choice is applied ONCE, here:
         # "original" (the default) puts each simulant's pre-scenario dimd back
         # for the whole rest of the run, which makes a dimd + qimd rewrite
         # identical to a qimd-only one; "scenario" keeps the forced dimd, so
@@ -3772,6 +3772,23 @@ Simulation <-
         # original decile, so "original" paired the original decile's p0/m0
         # with the forced decile's calibration factors and rates.)
         hold_original_dimd(sp$pop, private$parf_deprivation)
+
+        # Mortality calibration multiplier, by (year, age, sex, dimd), applied
+        # to case fatality in set_mrtl_prb(). It is a per-decile calibration,
+        # i.e. part of the non-modelled channel, so it is looked up AFTER the
+        # hold above: at the original decile under "original", at the forced
+        # one under "scenario". (Until 2026-12-02 it was looked up before the
+        # primary scenario, so "scenario" kept the original decile's value,
+        # whose median is ~1.4x the least deprived decile's for movers from
+        # the most deprived one.) No scenario reads it, and it is not exported.
+        e <- read_fst("./inputs/mortality/mrtl_clb.fst", as.data.table = TRUE)
+        lookup_dt(
+          sp$pop,
+          e,
+          check_lookup_tbl_validity = self$design$sim_prm$logs
+        )
+        setnafill(sp$pop, "const", 1, cols = "mrtl_clbr")
+        rm(e)
 
         # gen_parf + set_init_prvl run AFTER the primary-prevention scenario
         # so that initial disease prevalence reflects the scenario world.

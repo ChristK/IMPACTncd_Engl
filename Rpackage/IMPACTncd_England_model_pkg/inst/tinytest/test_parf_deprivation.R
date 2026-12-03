@@ -31,6 +31,10 @@
 #    background of neither. `run_sim()` now calls hold_original_dimd() once,
 #    straight after the primary-prevention scenario, and the original decile
 #    stays in `dimd` for the rest of the simulation.
+#  * The other way round (same fix): the mortality calibration multiplier
+#    `mrtl_clbr` (inputs/mortality/mrtl_clb.fst, keyed by dimd) was looked up
+#    BEFORE the primary-prevention scenario, so even "scenario" kept the
+#    original decile's value. It is now looked up right after the hold.
 
 library(tinytest)
 library(IMPACTncdEngland)
@@ -317,6 +321,17 @@ for (cn in consumers) {
   expect_true(isTRUE(all(pos(cn) > h)),
               info = paste("hold precedes every call of", cn))
 }
+# The mortality calibration multiplier is keyed by dimd too: it must be
+# looked up AFTER the hold (hence after the scenario), so that it follows the
+# decile the run uses under either setting, and before set_mrtl_prb() reads it.
+clb_at <- pos("mrtl_clb.fst")
+expect_equal(length(clb_at), 1L,
+             info = "the mortality calibration table is read once")
+expect_true(isTRUE(clb_at > h),
+            info = "mrtl_clbr is looked up after the hold, not before the scenario")
+expect_true(isTRUE(clb_at < min(pos("set_mrtl_prb("))),
+            info = "...and before set_mrtl_prb() consumes it")
+
 simcpp_at <- pos("simcpp(")
 expect_equal(length(simcpp_at), 1L)
 between_txt <- substr(body_txt, h + nchar(hold_call), simcpp_at)

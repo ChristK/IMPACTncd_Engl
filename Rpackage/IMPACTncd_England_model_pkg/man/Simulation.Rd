@@ -1170,8 +1170,10 @@ cached PARF table, whose \code{p0} (background incidence) and \code{m0}
 (background disease mortality) carry the \emph{observed},
 decile-specific rates; initial prevalence; the observed incidence
 and case-fatality rates and the per-decile calibration factors
-applied to them; the disease-on-disease relative risks stratified
-by deprivation; and stochastic disease duration in \code{simcpp}.
+applied to them, including the mortality calibration multiplier
+(\code{inputs/mortality/mrtl_clb.fst}); the disease-on-disease
+relative risks stratified by deprivation; and stochastic disease
+duration in \code{simcpp}.
 Nothing in the modelled channel reads \code{dimd}.
 }
 
@@ -1194,9 +1196,11 @@ no effect at all on a scenario that leaves \code{dimd} alone.
 Before 2026-12-02 (GitHub issue #12), \code{"original"} held only the
 PARF join and initial prevalence at the original decile, while the
 calibration factors, the directly looked-up rates, the relative
-risks and disease duration followed the forced one; results of
-\code{"original"} runs that rewrote \code{dimd} made before then are not
-comparable with later ones.
+risks and disease duration followed the forced one; and
+\code{"scenario"} kept the ORIGINAL decile's mortality calibration
+multiplier, which was looked up before the scenario ran. Results of
+runs that rewrote \code{dimd} made before then, under either setting,
+are not comparable with later ones.
   }
   \subsection{Returns}{
     The invisible self for chaining.

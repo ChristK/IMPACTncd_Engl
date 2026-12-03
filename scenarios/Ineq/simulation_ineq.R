@@ -64,10 +64,13 @@ run(1:n_runs, multicore = TRUE, "sc0")
 #
 # Under the Modelled default ("original") the dimd rewrite below is put back
 # to each simulant's original decile straight after the scenario function, so
-# the Modelled arm is exactly a qimd-only rewrite. Until 2026-12-02 (GitHub
-# issue #12) only the PARF join and initial prevalence were held at the
-# original decile; the calibration factors, RRs and disease duration followed
-# the forced one, so Modelled-arm results made before then must be re-run.
+# the Modelled arm is exactly a qimd-only rewrite; under Non-Modelled
+# ("scenario") every dimd-keyed input follows the forced decile. Until
+# 2026-12-02 (GitHub issue #12) the Modelled arm held only the PARF join and
+# initial prevalence at the original decile (the calibration factors, RRs and
+# disease duration followed the forced one), and the Non-Modelled arm kept
+# the original decile's mortality calibration multiplier (mrtl_clbr), so
+# results of BOTH arms made before then must be re-run.
 #
 # FUTURE ----
 # Everyone moves to the lowest deprivation quintile FUTURE ----

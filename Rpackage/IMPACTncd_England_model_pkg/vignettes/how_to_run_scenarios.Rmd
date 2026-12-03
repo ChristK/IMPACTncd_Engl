@@ -336,7 +336,7 @@ variables**, which is what lets you choose between them:
 | Variable | What it keys | Channel |
 |:---------|:-------------|:--------|
 | `qimd` | every exposure distribution table, and the whole smoking sub-model | **modelled** — the risk factors the model represents explicitly |
-| `dimd` | the cached PARF table (`p0` background incidence, `m0` background disease mortality), initial prevalence, the observed incidence and case-fatality rates and the per-decile calibration factors applied to them, the disease-on-disease relative risks stratified by deprivation, and stochastic disease duration | **non-modelled** — the part of the gradient the modelled risk factors do *not* explain |
+| `dimd` | the cached PARF table (`p0` background incidence, `m0` background disease mortality), initial prevalence, the observed incidence and case-fatality rates and the per-decile calibration factors applied to them (including the mortality calibration multiplier), the disease-on-disease relative risks stratified by deprivation, and stochastic disease duration | **non-modelled** — the part of the gradient the modelled risk factors do *not* explain |
 
 Rewriting `qimd` (and regenerating the exposures from it, which your scenario
 function does) gives each simulant the target quintile's risk factors. Rewriting
@@ -385,16 +385,16 @@ a decile is `p0` times a per-decile calibration factor (the factor that makes
 the model reproduce that decile's observed incidence at `init_year`), and the
 two must come from the same decile.
 
-Results of `"original"` runs that rewrote `dimd` and were made **before
-2026-12-02** are not comparable with later ones: until then only the PARF join
-and initial prevalence used the original decile, while the calibration factors,
-the directly looked-up rates, the relative risks and disease duration followed
-the forced one (GitHub issue #12). Re-run such arms.
+With `"scenario"`, every one of those inputs follows the forced decile.
 
-One known limitation of `"scenario"`: the mortality calibration multiplier
-`mrtl_clbr` (from `inputs/mortality/mrtl_clb.fst`, keyed by decile, and applied
-to case fatality) is looked up before your scenario runs, so it stays at the
-original decile even when the rest of the non-modelled channel moves.
+Results of runs that rewrote `dimd` and were made **before 2026-12-02** are not
+comparable with later ones, under either setting (GitHub issue #12). Until then
+`"original"` used the original decile only for the PARF join and initial
+prevalence, while the calibration factors, the directly looked-up rates, the
+relative risks and disease duration followed the forced one; and `"scenario"`
+kept the original decile's mortality calibration multiplier (`mrtl_clbr`, from
+`inputs/mortality/mrtl_clb.fst`), which was looked up before the scenario ran.
+Re-run such arms.
 
 ### Scenarios share their random numbers with the baseline
 

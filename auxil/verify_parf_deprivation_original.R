@@ -6,10 +6,13 @@
 # `parf_deprivation = "original"` (the default; the "Modelled" arm of
 # scenarios/Ineq) EVERY dimd-keyed input must come from the simulant's
 # ORIGINAL decile, so that a scenario rewriting dimd + qimd is exactly a
-# scenario rewriting qimd alone. Before the fix only the PARF join (p0/m0) and
-# initial prevalence did; the incidence / case-fatality calibration factors
-# `clbfctr`, the directly looked-up rates, the dimd-stratified RRs and disease
-# duration followed the forced decile.
+# scenario rewriting qimd alone; under "scenario" every one must come from
+# the FORCED decile. Before the fix, under "original" only the PARF join
+# (p0/m0) and initial prevalence did; the incidence / case-fatality
+# calibration factors `clbfctr`, the directly looked-up rates, the
+# dimd-stratified RRs and disease duration followed the forced decile. And
+# the mortality calibration multiplier `mrtl_clbr` was looked up before the
+# scenario, so under "scenario" it stayed at the original decile.
 #
 # Arms, on ONE shared synthetic population, acting from `sc_year` (default
 # 2026, as scenarios/Ineq):
@@ -35,20 +38,27 @@
 #      calibration table at its ORIGINAL decile in both_original and at the
 #      FORCED decile in both_scenario (issue test 2; CKutils::absorb_dt is
 #      traced, so this run is single-core)
+#   E2. the same for every moved row's mortality calibration multiplier
+#      mrtl_clbr, against inputs/mortality/mrtl_clb.fst
 #   F. no PARF table needed regenerating (pre-flight, before any simulation)
 # With --compare-to=<label> it also compares this run's lifecourses with those
 # of an earlier run of THIS script on the same synthpop (e.g. the pre-fix
-# build, run with --lib):
-#   G. sc0, qimd_only and both_scenario are bit-identical between the two
+# build, run with --lib), arm by arm:
+#   G. every arm NOT listed in --changed is bit-identical between the two
 #      builds (issue test 1: the fix is a no-op for them)
-#   H. both_original differs between the two builds (the fix changed it)
-# On a build WITHOUT the fix, A, B and the both_original half of E are
-# expected to FAIL (issue test 3) -- run it so to see that they bite.
+#   H. every arm listed in --changed differs between the two builds
+# --changed defaults to the arms the whole fix changes relative to a build
+# without it: both_original,both_scenario,dimd_only_original (so sc0 and
+# qimd_only must be bit-identical). --compare-only skips the simulation and
+# redoes only G/H on an existing output_<label>/.
+# On a build WITHOUT the fix, A, B, the both_original half of E and the
+# both_scenario half of E2 are expected to FAIL (issue test 3).
 #
 # Usage, from the repository root (or --root=<a model root>):
 #   Rscript auxil/verify_parf_deprivation_original.R <label> \
 #     --base-dir=<path> [--root=<model root>] [--lib=<R library>] \
 #     [--n=20000] [--mc=1] [--sc-year=26] [--compare-to=<other label>]
+#     [--changed=<arm,arm,...>] [--compare-only]
 #   <label>         tags output_<label>/ and results_<label>/ under base-dir.
 #   --base-dir      output root; synthpop/ in it is SHARED across labels.
 #   --root          the model root to run from (default: the working dir).
@@ -65,7 +75,7 @@ opt <- function(name, default = NULL) {
   hit <- grep(paste0("^--", name, "="), args, value = TRUE)
   if (length(hit)) sub(paste0("^--", name, "="), "", hit[[1L]]) else default
 }
-usage <- "Usage: Rscript auxil/verify_parf_deprivation_original.R <label> --base-dir=<path> [--root=] [--lib=] [--n=] [--mc=] [--sc-year=] [--compare-to=]"
+usage <- "Usage: Rscript auxil/verify_parf_deprivation_original.R <label> --base-dir=<path> [--root=] [--lib=] [--n=] [--mc=] [--sc-year=] [--compare-to=] [--changed=] [--compare-only]"
 if (length(pos_args) != 1L || !grepl("^[A-Za-z0-9_-]+$", pos_args[[1L]])) {
   stop(usage, call. = FALSE)
 }
@@ -80,7 +90,11 @@ N_SIM    <- as.integer(opt("n", "20000"))
 MC       <- seq_len(as.integer(opt("mc", "1")))
 SC_YEAR  <- as.integer(opt("sc-year", "26"))
 CMP_TO   <- opt("compare-to")
+CHANGED  <- strsplit(opt("changed", "both_original,both_scenario,dimd_only_original"),
+                     ",", fixed = TRUE)[[1L]]
+COMPARE_ONLY <- "--compare-only" %in% args
 stopifnot(!is.na(N_SIM), N_SIM > 0L, !is.na(SC_YEAR), SC_YEAR < 100L)
+if (COMPARE_ONLY && is.null(CMP_TO)) stop("--compare-only needs --compare-to.", call. = FALSE)
 
 # One thread per library (BLAS/OpenMP read these at load time).
 THREAD_VARS <- c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1",
@@ -104,7 +118,7 @@ if (normalizePath(BASE_DIR, mustWork = FALSE) == ROOT ||
 }
 dir.create(RES_DIR, recursive = TRUE, showWarnings = FALSE)
 dir.create(SP_DIR, recursive = TRUE, showWarnings = FALSE)
-if (dir.exists(OUT_DIR)) unlink(OUT_DIR, recursive = TRUE)
+if (!COMPARE_ONLY && dir.exists(OUT_DIR)) unlink(OUT_DIR, recursive = TRUE)
 
 if (!is.null(LIB)) .libPaths(c(normalizePath(LIB, mustWork = TRUE), .libPaths()))
 suppressPackageStartupMessages({
@@ -135,6 +149,8 @@ say <- function(pass, msg) {
   if (!isTRUE(pass)) ok <<- FALSE
 }
 
+ARM_NAMES <- c("qimd_only", "both_original", "both_scenario", "dimd_only_original")
+if (!COMPARE_ONLY) {
 # ---- design: stock design + overrides that do not enter the PARF checksum
 design <- yaml::read_yaml(file.path(ROOT, "inputs", "sim_design.yaml"))
 DESIGN_OVERRIDES <- list(
@@ -178,6 +194,17 @@ TARGET_Q <- "5 least deprived"
 CAP <- new.env()
 CAP$scn <- NA_character_
 CAP$rows <- list()
+CAP$clbr <- list()
+# mrtl_clbr as run_sim() looks it up: by (year, age, sex, dimd), 1 if absent
+MRTL_CLB <- fst::read_fst(file.path(ROOT, "inputs", "mortality", "mrtl_clb.fst"),
+                          as.data.table = TRUE)
+CLB_LK <- setNames(MRTL_CLB$mrtl_clbr,
+                   paste(MRTL_CLB$year, MRTL_CLB$age, MRTL_CLB$sex, MRTL_CLB$dimd))
+clb_at <- function(year, age, sex, dimd) {
+  v <- unname(CLB_LK[paste(year, age, sex, dimd)])
+  v[is.na(v)] <- 1
+  v
+}
 .v12_exit <- function(dt_x, dt_i) {
   if (!all(c("clbfctr", "dimd_orig") %in% names(dt_x))) return(invisible())
   calls <- sys.calls()
@@ -194,6 +221,20 @@ CAP$rows <- list()
   if (is.na(meth)) return(invisible())
   idx <- which(dt_x$year >= SC_YEAR & as.character(dt_x$dimd_orig) != TARGET_D)
   if (!length(idx)) return(invisible())
+  # E2: mrtl_clbr on the moved rows, once per arm (it is the same column for
+  # every disease)
+  if (meth == "set_mrtl_prb" && "mrtl_clbr" %in% names(dt_x) &&
+      is.null(CAP$clbr[[CAP$scn]])) {
+    g <- dt_x$mrtl_clbr[idx]
+    o <- clb_at(dt_x$year[idx], dt_x$age[idx], dt_x$sex[idx], dt_x$dimd_orig[idx])
+    t <- clb_at(dt_x$year[idx], dt_x$age[idx], dt_x$sex[idx], TARGET_D)
+    CAP$clbr[[CAP$scn]] <- data.table(
+      scenario = CAP$scn, moved_rows = length(idx),
+      max_diff_vs_original = max(abs(g - o)),
+      max_diff_vs_forced = max(abs(g - t)),
+      rows_where_deciles_differ = sum(abs(o - t) > 1e-12)
+    )
+  }
   lk <- setNames(dt_i$clbfctr, paste(dt_i$dimd, dt_i$sex))
   got <- dt_x$clbfctr[idx]
   at_o <- unname(lk[paste(dt_x$dimd_orig[idx], dt_x$sex[idx])])
@@ -261,8 +302,10 @@ for (scn in names(ARMS)) {
   timed_run(scn)
 }
 untrace("absorb_dt", where = asNamespace("IMPACTncdEngland"))
+stopifnot(identical(names(ARMS), ARM_NAMES))
 fwrite(data.table(arm = names(timings), minutes = unlist(timings)),
        file.path(RES_DIR, "timings.csv"))
+} # end if (!COMPARE_ONLY)
 
 # ---- lifecourse comparison ------------------------------------------------------
 read_lc <- function(out_dir, scn, mc) {
@@ -299,6 +342,7 @@ fmt_cols <- function(r) if (length(r$cols_differ))
   paste0(" -- differing: ", paste(head(r$cols_differ, 8L), collapse = ", "),
          if (length(r$cols_differ) > 8L) ", ..." else "") else ""
 
+if (!COMPARE_ONLY) {
 for (mc_ in MC) {
   lc <- lapply(c(sc0 = "sc0", setNames(names(ARMS), names(ARMS))),
                function(s) read_lc(OUT_DIR, s, mc_))
@@ -334,20 +378,38 @@ for (scn in c("both_original", "both_scenario")) {
   }
 }
 
-# ---- G/H. against another build
+# ---- E2. mrtl_clbr on moved rows
+e2 <- rbindlist(CAP$clbr)
+fwrite(e2, file.path(RES_DIR, "mrtl_clbr_moved_rows.csv"))
+for (scn in c("both_original", "both_scenario")) {
+  s2 <- e2[scenario == scn]
+  want <- if (scn == "both_original") "max_diff_vs_original" else "max_diff_vs_forced"
+  say(nrow(s2) == 1L && s2[[want]] == 0 && s2$rows_where_deciles_differ > 0L, sprintf(
+    "E2. %s: moved rows' mrtl_clbr == mrtl_clb.fst at the %s decile (max |diff| %s over %s rows; the deciles' values differ in %s of them)",
+    scn, if (scn == "both_original") "ORIGINAL" else "FORCED",
+    if (nrow(s2)) format(s2[[want]], digits = 3) else "NA",
+    if (nrow(s2)) s2$moved_rows else "0",
+    if (nrow(s2)) s2$rows_where_deciles_differ else "0"))
+}
+} # end if (!COMPARE_ONLY)
+
+# ---- G/H. against another build, arm by arm
 if (!is.null(CMP_TO)) {
   other <- file.path(BASE_DIR, paste0("output_", CMP_TO))
+  stopifnot(all(CHANGED %in% ARM_NAMES))
   for (mc_ in MC) {
-    for (scn in c("sc0", "qimd_only", "both_scenario")) {
+    for (scn in c("sc0", ARM_NAMES)) {
       r <- cmp_lc(read_lc(OUT_DIR, scn, mc_), read_lc(other, scn, mc_))
-      say(r$identical, sprintf("G. %s bit-identical to label '%s' (mc %d)%s",
-                               scn, CMP_TO, mc_, fmt_cols(r)))
+      if (scn %in% CHANGED) {
+        say(!r$identical && (r$outcome_rows_post > 0L || r$only_x + r$only_y > 0L),
+            sprintf("H. %-18s differs from label '%s' (mc %d): outcomes differ in %d of %d rows from %d, %d+%d unmatched",
+                    scn, CMP_TO, mc_, r$outcome_rows_post, r$rows_post,
+                    2000L + SC_YEAR, r$only_x, r$only_y))
+      } else {
+        say(r$identical, sprintf("G. %-18s bit-identical to label '%s' (mc %d)%s",
+                                 scn, CMP_TO, mc_, fmt_cols(r)))
+      }
     }
-    r <- cmp_lc(read_lc(OUT_DIR, "both_original", mc_),
-                read_lc(other, "both_original", mc_))
-    say(!r$identical && (r$outcome_rows_post > 0L || r$only_x + r$only_y > 0L),
-        sprintf("H. both_original differs from label '%s' (mc %d): outcomes differ in %d of %d rows from %d",
-                CMP_TO, mc_, r$outcome_rows_post, r$rows_post, 2000L + SC_YEAR))
   }
 }
 
@@ -357,6 +419,6 @@ writeLines(c(
         "| sc_year:", 2000L + SC_YEAR),
   check_log,
   if (ok) "ALL CHECKS PASSED" else "*** SOME CHECKS FAILED ***"
-), file.path(RES_DIR, "checks.txt"))
+), file.path(RES_DIR, if (COMPARE_ONLY) paste0("checks_vs_", CMP_TO, ".txt") else "checks.txt"))
 cat(sprintf("\n%s\n", if (ok) "ALL CHECKS PASSED" else "*** SOME CHECKS FAILED ***"))
 quit(save = "no", status = if (ok) 0L else 1L)

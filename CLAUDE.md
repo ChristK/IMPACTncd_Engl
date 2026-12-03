@@ -794,7 +794,8 @@ touch `dimd`/`qimd` are unaffected.
 reads `qimd`, and `qimd_sc` for its scenario variant): it is the **modelled**
 channel. `dimd` keys the cached PARF table (`simulation/parf/`), every
 disease-burden input (`*_prvl`, `*_incd`, `*_ftlt`, `*_dur`), the per-decile
-calibration factors `clbfctr` of `set_incd_prb()`/`set_mrtl_prb()`, the 72 of 147
+calibration factors `clbfctr` of `set_incd_prb()`/`set_mrtl_prb()`, the mortality
+calibration multiplier `mrtl_clbr` (`inputs/mortality/mrtl_clb.fst`), the 72 of 147
 RR files that are stratified by `dimd` (all disease-on-disease; no exposure RR is)
 and `IMPACTncd_sim.cpp`'s stochastic disease-duration predictor: it is the
 **non-modelled** channel — the part of the deprivation gradient the modelled
@@ -814,9 +815,10 @@ the regenerated exposures act, and a `dimd` + `qimd` rewrite is **exactly** a
 `qimd`-only rewrite; `"scenario"` keeps the forced `dimd` for the whole run and
 transfers the non-modelled gradient too. Applied ONCE by `hold_original_dimd()`
 (`aux_functions.R`), called in `run_sim` straight after the primary scenario's
-row-identity check and before every `dimd` consumer (PARF join, initial
-prevalence, `set_rr`, `set_incd_prb`, `set_mrtl_prb`, the secondary scenario,
-`simcpp`); no swap back is needed, since outputs are restored from `dimd_orig`
+row-identity check and before every `dimd` consumer (the `mrtl_clbr` lookup,
+which therefore now happens AFTER the scenario, PARF join, initial prevalence,
+`set_rr`, `set_incd_prb`, `set_mrtl_prb`, the secondary scenario, `simcpp`); no
+swap back is needed, since outputs are restored from `dimd_orig`
 after `simcpp` anyway. A **no-op** that leaves `sp$pop` untouched whenever
 `dimd == dimd_orig`, so every scenario that does not model deprivation change
 is bit-unaffected; `scenarios/Ineq/` is the only script in the repo that
@@ -850,21 +852,27 @@ self-dependent conditions (asthma, pain, alcpr, andep, constipation), 1.20 for
 lung cancer in women, 1.14 dementia (women); non-modelled mortality (men) by
 1.14. Rates without a PARF (`mu` of ra/helo/ibs/t1dm/ctd, `mu2` of
 ra/t1dm/ctd, `mu1` of 10 diseases) took the forced decile's WHOLE observed rate.
-The Ineq "Modelled" arms (`*_Modelled_*`) made before 2026-12-02 need re-running;
-baseline and Non-Modelled arms are unaffected. Measurement scripts:
-`claude_process/issue12/` (gitignored).
-Remaining asymmetry, NOT fixed (it changes the Non-Modelled arm): `mrtl_clbr`
-(`inputs/mortality/mrtl_clb.fst`, keyed by `dimd`, multiplies case fatality) is
-looked up BEFORE the scenario, so even `"scenario"` keeps the original decile's.
+The mirror-image defect, fixed in the same PR: `mrtl_clbr`
+(`inputs/mortality/mrtl_clb.fst`, keyed by `dimd`, multiplies case fatality) was
+looked up BEFORE the scenario, so `"scenario"` kept the original decile's value
+— a material bias: decile 10's multiplier is a median 0.71x decile 1's (5th-95th
+percentile 0.53-1.59 over 2026-43, ages 30-99), so decile-1 movers kept a
+case-fatality multiplier ~1.4x too high. It is now looked up right after the
+hold. So the Ineq **Modelled AND Non-Modelled** arms made before 2026-12-02
+need re-running; the baseline is unaffected (bit-identical). Measurement
+scripts: `claude_process/issue12/` (gitignored).
 Tests: `test_parf_deprivation.R` (59: the reset and its no-op conditions; replays
 of the PARF, `clbfctr` (`absorb_dt`) and direct-rate joins with a pre-fix
 negative control; issue test 4 in miniature; structural pins that the hold
 precedes every `dimd` consumer in `run_sim`). Meaningfulness proof (gitignored,
 not in CI): `claude_process/issue12/verify_tests_bite.R` — a no-op helper, a hold
-moved to just before `simcpp`, and a dropped hold give 17, 7 and 11 failures.
+moved to just before `simcpp`, a dropped hold, and `mrtl_clbr` looked up before
+the scenario again each produce failures.
 Real-model verification: `Rscript auxil/verify_parf_deprivation_original.R
-<label> --base-dir=<dir> [--root=] [--lib=] [--compare-to=<label>]` (issue tests
-1-4 as checks A-H; on a pre-fix build A, B and half of E must fail).
+<label> --base-dir=<dir> [--root=] [--lib=] [--compare-to=<label>]
+[--changed=] [--compare-only]` (issue tests 1-4 as checks A-H plus E2 for
+`mrtl_clbr`; on a pre-fix build A, B, the `"original"` half of E and the
+`"scenario"` half of E2 must fail).
 
 **RNG restore in `run_sim` (2026-09-02).** Both scenario hooks saved
 `rs <- .Random.seed` and restored with `set.seed(rs)`. `set.seed()` keeps only
