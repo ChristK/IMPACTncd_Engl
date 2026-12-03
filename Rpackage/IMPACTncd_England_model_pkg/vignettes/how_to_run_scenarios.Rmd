@@ -385,7 +385,12 @@ a decile is `p0` times a per-decile calibration factor (the factor that makes
 the model reproduce that decile's observed incidence at `init_year`), and the
 two must come from the same decile.
 
-With `"scenario"`, every one of those inputs follows the forced decile.
+With `"scenario"`, every one of those inputs follows the forced decile. The
+people you moved still never change anyone else's starting state: simulants
+entering the model (at the lowest simulated age) are given their initial
+conditions within groups of the same year, age, sex and decile, and the people
+moved into a decile form groups of their own, with that decile's prevalence,
+rather than joining the groups of the people who were there all along.
 
 Results of runs that rewrote `dimd` and were made **before 2026-12-02** are not
 comparable with later ones, under either setting (GitHub issue #12). Until then
@@ -394,7 +399,10 @@ prevalence, while the calibration factors, the directly looked-up rates, the
 relative risks and disease duration followed the forced one; and `"scenario"`
 kept the original decile's mortality calibration multiplier (`mrtl_clbr`, from
 `inputs/mortality/mrtl_clb.fst`), which was looked up before the scenario ran.
-Re-run such arms.
+Under `"scenario"`, results made before **2026-12-03** also differ for the
+people a scenario did not move: entrants moved into a decile shared its
+initial-prevalence groups, and, carrying the higher risks of their old
+quintile, took some of its residents' cases. Re-run such arms.
 
 ### Scenarios share their random numbers with the baseline
 

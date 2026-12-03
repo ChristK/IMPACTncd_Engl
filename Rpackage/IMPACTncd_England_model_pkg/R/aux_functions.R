@@ -820,6 +820,56 @@ hold_original_dimd <- function(pop, parf_deprivation) {
   invisible(n_changed)
 }
 
+# init_prvl_alloc_strata ----
+# The strata within which set_init_prvl() COUNTS (`ncases`) and REALLOCATES
+# (select_wrswor_by()) the initial prevalent cases of an incidence-type > 1
+# disease: the keys of the prevalence table (year, age, sex, dimd, ...), plus
+# the pre-scenario decile `dimd_orig` when, and only when, some row's `dimd` is
+# not its pre-scenario value -- i.e. under `parf_deprivation = "scenario"`
+# after a scenario that forced `dimd` (under "original" hold_original_dimd()
+# has already put the original decile back).
+#
+# WHY (found on the Ineq scenarios, 2026-12-03)
+# ---------------------------------------------
+# set_init_prvl() draws one Bernoulli per row at the stratum's observed
+# prevalence, counts the successes per stratum and then reallocates that many
+# cases within the stratum by risk-factor weight. A simulant forced into decile
+# d' joins the strata of the simulants who were in d' all along -- for the
+# entrants (age ageL, year > init_year) from sc_year on. The movers' lagged
+# exposures still reflect their old quintile for years after sc_year, so they
+# carry larger weights and drew cases away from the never-moved simulants:
+# under the Ineq UE Non-Modelled arm the never-moved least-deprived entrants'
+# anxiety/depression prevalence at entry fell from 13.4% to 12.0% (n = 20 000,
+# 1 iteration), and the never-moved simulants' lifecourse differed from sc0 in
+# every Non-Modelled arm (0 rows in every Modelled one). A scenario's movers
+# must not change the initial disease state of anyone it did not move.
+# With `dimd_orig` as an extra key, every never-moved simulant (dimd ==
+# dimd_orig) is counted and reallocated in exactly its baseline stratum, and
+# the movers form strata of their own -- with the FORCED decile's prevalence,
+# since the prevalence look-up itself stays on `dimd`.
+#
+# A no-op, returning `strata` unchanged, whenever no decile was forced: in the
+# baseline (run_sim() snapshots `dimd_orig := dimd`), under "original", and in
+# every scenario that leaves `dimd` alone. set_init_prvl() buffers `dimd_orig`
+# with `dimd` (its year == init_year - 1 buffer), so the two stay comparable
+# row by row.
+#
+# @param pop A data.table (`sp$pop`).
+# @param strata Character: the prevalence table's key columns.
+# @return `strata`, or `c(strata, "dimd_orig")`.
+# @noRd
+init_prvl_alloc_strata <- function(pop, strata) {
+  if (!"dimd" %chin% strata ||
+        !all(c("dimd", "dimd_orig") %chin% names(pop)) ||
+        "dimd_orig" %chin% strata) {
+    return(strata)
+  }
+  if (identical(pop[["dimd"]], pop[["dimd_orig"]])) {
+    return(strata)
+  }
+  c(strata, "dimd_orig")
+}
+
 # select_wrswor_by ----
 # Weighted random sampling without replacement within groups, driven by one
 # caller-supplied exponential variate per ROW, so that a group's selection

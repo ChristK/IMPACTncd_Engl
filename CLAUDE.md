@@ -866,10 +866,34 @@ case-fatality multiplier ~1.4x too high. It is now looked up right after the
 hold. So the Ineq **Modelled AND Non-Modelled** arms made before 2026-12-02
 need re-running; the baseline is unaffected (bit-identical). Measurement
 scripts: `claude_process/issue12/` (gitignored).
-Tests: `test_parf_deprivation.R` (59: the reset and its no-op conditions; replays
+A third defect, same PR (found 2026-12-03 on the Ineq arms): under
+`"scenario"`, `set_init_prvl()` counted (`ncases`) and reallocated
+(`select_wrswor_by()`) the initial prevalent cases within the prevalence
+table's strata, keyed on the FORCED `dimd`, so entrants moved into a decile
+shared its residents' strata and -- carrying larger weights, since their
+lagged exposures are their old quintile's for years -- drew cases away from
+them: never-moved least-deprived entrants' anxiety/depression prevalence at
+entry 13.4% -> 12.0% (UE Non-Modelled, n = 20k), and never-moved simulants'
+lifecourse differed from sc0 in every Non-Modelled arm (0 rows in every
+Modelled one). `init_prvl_alloc_strata()` (`aux_functions.R`) adds the
+pre-scenario decile `dimd_orig` to the ALLOCATION strata whenever some row's
+`dimd` was forced (never the prevalence look-up: movers get their new decile's
+prevalence); a no-op in the baseline, under `"original"` and for every scenario
+that leaves `dimd` alone. `dimd_orig` is buffered with `dimd` in the
+`init_year - 1` buffer so the two stay comparable. Ineq Non-Modelled arms made
+before 2026-12-03 need re-running. `auxil/verify_parf_deprivation_original.R`
+cannot see it (its arms change everyone's exposures, so nobody is "never
+moved"); the real-model check is the gitignored
+`claude_process/issue12/ineq_rev/run_ineq_rev_small.R` (check S: never-moved
+simulants' lifecourse == sc0 in the Non-Modelled arms; on the pre-fix build
+3.5k-6.5k rows differ).
+Tests: `test_parf_deprivation.R` (79: the reset and its no-op conditions; replays
 of the PARF, `clbfctr` (`absorb_dt`) and direct-rate joins with a pre-fix
 negative control; issue test 4 in miniature; structural pins that the hold
-precedes every `dimd` consumer in `run_sim`). Meaningfulness proof (gitignored,
+precedes every `dimd` consumer in `run_sim`; section 5, the allocation strata:
+the helper's conditions, a replay of the count-and-reallocate step in which
+never-moved simulants equal the baseline with the fix and lose cases with the
+old strata, and pins on `set_init_prvl()`). Meaningfulness proof (gitignored,
 not in CI): `claude_process/issue12/verify_tests_bite.R` — a no-op helper, a hold
 moved to just before `simcpp`, a dropped hold, and `mrtl_clbr` looked up before
 the scenario again each produce failures.

@@ -359,7 +359,12 @@ Simulation <-
       #'   non-modelled gradient is transferred as well, and the counterfactual
       #'   becomes "as if this simulant had always lived in the target decile"
       #'   for both explained and unexplained risk. The secondary-prevention
-      #'   scenario sees the same `dimd` as the simulation.
+      #'   scenario sees the same `dimd` as the simulation. Under `"scenario"`
+      #'   the initial prevalent cases of simulants entering the model are
+      #'   counted and allocated separately for those whose decile was forced
+      #'   and those who were in it all along, so a scenario never changes the
+      #'   initial disease state of anyone it did not move (before 2026-12-03
+      #'   movers shared, and drew cases from, the natives' strata).
       #'
       #'   This is a modelling choice, not a technical detail, which is why it
       #'   is stated here rather than inferred from call order. Setting it has

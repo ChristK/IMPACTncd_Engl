@@ -35,6 +35,12 @@
 #    `mrtl_clbr` (inputs/mortality/mrtl_clb.fst, keyed by dimd) was looked up
 #    BEFORE the primary-prevention scenario, so even "scenario" kept the
 #    original decile's value. It is now looked up right after the hold.
+#  * Under "scenario", set_init_prvl() counted and reallocated the initial
+#    prevalent cases of entrants within strata keyed on the FORCED dimd, so
+#    movers shared the strata of the simulants already in that decile and drew
+#    cases away from them (found on the Ineq arms, 2026-12-03). The allocation
+#    strata now include the pre-scenario decile when a decile was forced
+#    (init_prvl_alloc_strata(); section 5).
 
 library(tinytest)
 library(IMPACTncdEngland)
@@ -348,3 +354,106 @@ expect_false(grepl("set.seed(rs)", body_txt, fixed = TRUE),
              info = "set.seed(<full .Random.seed>) does not restore a stream")
 expect_true(grepl(".Random.seed", body_txt, fixed = TRUE),
             info = "the stream is restored by assigning .Random.seed")
+
+# ===========================================================================
+# 5. Initial prevalence under "scenario": movers are allocated on their own
+# ===========================================================================
+# set_init_prvl() draws one Bernoulli per row at the stratum's observed
+# prevalence (`mu`, keyed on dimd), counts the successes per stratum
+# (`ncases`) and reallocates that many cases within the stratum by
+# risk-factor weight (select_wrswor_by()). Under "scenario" a simulant forced
+# into decile d' used to share d''s strata with the simulants who were there
+# all along and, carrying larger weights (its lagged exposures are still its
+# old quintile's), drew their cases away: never-moved entrants' initial
+# prevalence depended on the scenario (Ineq UE arm, 2026-12-03). The
+# allocation strata now include the pre-scenario decile whenever a decile was
+# forced (init_prvl_alloc_strata()); `mu` stays keyed on the forced dimd.
+alloc_strata <- IMPACTncdEngland:::init_prvl_alloc_strata
+wrswor <- IMPACTncdEngland:::select_wrswor_by
+S <- c("year", "age", "sex", "dimd")
+
+# 5a. The helper's exact conditions
+p <- data.table(year = 20L, age = 30L, sex = "men",
+                dimd = factor(DIMD_LV[c(1L, 10L)], levels = DIMD_LV))
+expect_identical(alloc_strata(p, S), S,
+                 info = "no dimd_orig (e.g. the PARF population): strata unchanged")
+p[, dimd_orig := dimd]
+expect_identical(alloc_strata(p, S), S,
+                 info = "no decile forced (baseline, 'original'): strata unchanged")
+expect_identical(alloc_strata(p, setdiff(S, "dimd")), setdiff(S, "dimd"),
+                 info = "strata without dimd: unchanged")
+p[1L, dimd := DIMD_LV[10L]]
+expect_identical(alloc_strata(p, S), c(S, "dimd_orig"),
+                 info = "a forced decile: the pre-scenario decile is added")
+expect_identical(alloc_strata(p, c(S, "dimd_orig")), c(S, "dimd_orig"),
+                 info = "never added twice")
+expect_identical(as.character(p$dimd), DIMD_LV[c(10L, 10L)],
+                 info = "the helper does not modify the population")
+
+# 5b. Meaningfulness: replay set_init_prvl()'s count-and-reallocate step
+# 200 natives of decile 10 and 200 simulants of decile 1, all entrants of one
+# (year, age, sex). The scenario forces the latter into decile 10. Decile 1's
+# prevalence is higher, and the movers carry 4x the natives' weight (their
+# lagged exposures). Per-row random numbers are fixed, as in set_init_prvl().
+N5 <- 200L
+mk5 <- function(forced) {
+  d <- data.table(pid = seq_len(2L * N5), year = 20L, age = 30L, sex = "men",
+                  dimd = factor(rep(DIMD_LV[c(10L, 1L)], each = N5), levels = DIMD_LV),
+                  w = rep(c(1, 4), each = N5))
+  d[, dimd_orig := dimd]
+  if (forced) d[pid > N5, dimd := factor(DIMD_LV[10L], levels = DIMD_LV)]
+  d[]
+}
+set.seed(20261203L)
+u5  <- runif(2L * N5) # the Bernoulli uniforms (dqrunif in the model)
+rx5 <- rexp(2L * N5)  # the reallocation exponentials (dqrexp in the model)
+MU5 <- data.table(dimd = factor(DIMD_LV[c(1L, 10L)], levels = DIMD_LV), mu = c(0.4, 0.2))
+replay <- function(pop, strata_of) {
+  d <- copy(pop)
+  d[MU5, on = "dimd", mu := i.mu]          # prevalence look-up: forced dimd
+  d[, prv := as.integer(u5 < mu)]
+  st <- strata_of(d, S)
+  tt <- d[prv > 0L, .(ncases = .N), by = st]
+  d[tt, on = st, ncases := i.ncases]
+  setnafill(d, "c", fill = 0L, cols = "ncases")
+  sel <- wrswor(d, by = st, size = "ncases", weight = "w", rexp = rx5)
+  d[, prv := 0L]
+  d[sel, prv := 1L]
+  d$prv
+}
+old_strata <- function(d, s) s # before the fix: the prevalence table's keys
+nat <- seq_len(N5)
+mov <- N5 + seq_len(N5)
+base     <- replay(mk5(FALSE), alloc_strata)
+fixed    <- replay(mk5(TRUE), alloc_strata)
+pre_fix  <- replay(mk5(TRUE), old_strata)
+expect_identical(base, replay(mk5(FALSE), old_strata),
+                 info = "no decile forced: exactly the old allocation")
+expect_identical(fixed[nat], base[nat],
+                 info = "fix: never-moved simulants' initial prevalence equals the baseline's")
+expect_identical(sum(fixed[mov]), sum(u5[mov] < 0.2),
+                 info = "fix: movers get the FORCED decile's prevalence, allocated among themselves")
+expect_false(identical(pre_fix[nat], base[nat]),
+             info = "negative control: shared strata change the never-moved simulants' cases")
+expect_true(sum(pre_fix[nat]) < sum(base[nat]),
+            info = "negative control: the heavier movers draw cases away from them")
+
+# 5c. Regression pin: set_init_prvl() counts and reallocates on those strata,
+# and buffers dimd_orig with dimd (so the two are compared on the same year)
+sip_txt <- gsub("\\s+", " ", paste(
+  deparse(body(IMPACTncdEngland:::Disease$public_methods$set_init_prvl)),
+  collapse = " "
+))
+has <- function(s) grepl(s, sip_txt, fixed = TRUE)
+expect_true(has("alloc_strata <- init_prvl_alloc_strata(sp$pop, strata)"),
+            info = "set_init_prvl() derives the allocation strata")
+expect_true(has("by = eval(alloc_strata)"),
+            info = "ncases is counted on the allocation strata")
+expect_true(has("absorb_dt(sp$pop, tt, on = alloc_strata)"),
+            info = "...and joined back on them")
+expect_true(has("select_wrswor_by(sp$pop, by = alloc_strata,"),
+            info = "the cases are reallocated on the allocation strata")
+expect_false(has("select_wrswor_by(sp$pop, by = strata,"),
+             info = "no reallocation left on the prevalence keys alone")
+expect_true(has("\"sex\", \"dimd\", \"dimd_orig\", \"qimd\""),
+            info = "dimd_orig is buffered with dimd")

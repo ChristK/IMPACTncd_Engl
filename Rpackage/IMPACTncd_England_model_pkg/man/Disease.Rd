@@ -172,7 +172,8 @@ values from year == \code{init_year - 1} for the following columns
 (where present in \code{sp$pop}):
 \itemize{
 \item all \verb{*_curr_xps} exposure columns
-\item strata: \code{sex}, \code{dimd}, \code{qimd}, \code{ethnicity}, \code{sha}
+\item strata: \code{sex}, \code{dimd} (with its pre-scenario snapshot
+\code{dimd_orig}), \code{qimd}, \code{ethnicity}, \code{sha}
 \item socioeconomic: \code{income}, \code{education}
 }
 
@@ -232,6 +233,18 @@ pre-entry rows, aged under \code{ageL}, of a simulant entering from
 simulated or exported.) This relies on the primary-prevention
 scenario modifying \code{sp$pop} in place, without adding, removing or
 reordering rows, which \code{run_sim()} checks.
+
+\strong{Deprivation-change scenarios}: the cases are counted and
+reallocated within the prevalence strata, but under
+\code{parf_deprivation = "scenario"} a simulant whose \code{dimd} the scenario
+forced is kept apart from the simulants who were in that decile all
+along: the pre-scenario decile \code{dimd_orig} is then an extra key of
+the allocation strata (not of the prevalence look-up, so movers get
+their new decile's prevalence). Movers therefore never draw cases
+away from, or add cases to, anyone the scenario did not move, whose
+initial disease state stays identical to the baseline's. Nothing
+changes when no decile was forced (the baseline, \code{"original"}, or a
+scenario that leaves \code{dimd} alone).
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{Disease$set_init_prvl(sp, design_ = design)}
