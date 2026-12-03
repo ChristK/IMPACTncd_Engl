@@ -41,11 +41,15 @@ run(1:n_runs, multicore = TRUE, "sc0")
 #         risk factors from the target quintile. This is the MODELLED
 #         channel and is active in both arms.
 #
-#   dimd  keys the cached PARF table, whose p0 (background "unexposed"
-#         incidence) and m0 (background disease mortality) carry the
-#         OBSERVED, decile-specific rates -- i.e. the part of the
-#         deprivation gradient the modelled risk factors do not explain.
-#         Whether that moves too is the NON-MODELLED channel.
+#   dimd  keys everything NON-MODELLED: the cached PARF table, whose p0
+#         (background "unexposed" incidence) and m0 (background disease
+#         mortality) carry the OBSERVED, decile-specific rates, plus
+#         initial prevalence, the per-decile incidence/case-fatality
+#         calibration factors, the directly looked-up rates, the
+#         dimd-stratified disease-on-disease RRs and disease duration --
+#         i.e. the part of the deprivation gradient the modelled risk
+#         factors do not explain. Whether that moves too is the
+#         NON-MODELLED channel.
 #
 # Which channel a scenario acts on is now stated explicitly:
 #
@@ -57,6 +61,16 @@ run(1:n_runs, multicore = TRUE, "sc0")
 # calling gen_parf() after every scenario (commit adbf762, 2026-04-28): the
 # manual call became redundant, both arms silently became the Non-Modelled
 # arm, and they published identical results.
+#
+# Under the Modelled default ("original") the dimd rewrite below is put back
+# to each simulant's original decile straight after the scenario function, so
+# the Modelled arm is exactly a qimd-only rewrite; under Non-Modelled
+# ("scenario") every dimd-keyed input follows the forced decile. Until
+# 2026-12-02 (GitHub issue #12) the Modelled arm held only the PARF join and
+# initial prevalence at the original decile (the calibration factors, RRs and
+# disease duration followed the forced one), and the Non-Modelled arm kept
+# the original decile's mortality calibration multiplier (mrtl_clbr), so
+# results of BOTH arms made before then must be re-run.
 #
 # FUTURE ----
 # Everyone moves to the lowest deprivation quintile FUTURE ----

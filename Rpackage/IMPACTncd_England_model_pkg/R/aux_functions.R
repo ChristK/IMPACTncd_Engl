@@ -730,70 +730,144 @@ weighted_quantile <- function(x, w, probs) {
   )]
 }
 
-# with_original_dimd ----
-# Evaluate `expr` with `pop$dimd` temporarily reset to the pre-scenario
-# deprivation snapshotted in `pop$dimd_orig`, restoring the scenario's `dimd`
-# on the way out (including on error, via on.exit).
+# hold_original_dimd ----
+# Under `parf_deprivation = "original"`, put every simulant's pre-scenario
+# deprivation decile (`pop$dimd_orig`, snapshotted by run_sim() before the
+# primary-prevention scenario) back into `pop$dimd`, so that the WHOLE rest of
+# the simulation runs on it. Under `"scenario"`, do nothing.
 #
-# WHY THIS EXISTS
-# ---------------
-# `Disease$gen_parf()` recomputes nothing from the scenario's exposures. It
-# reads the cached PARF table from `simulation/parf/` and joins it onto
-# `sp$pop` with `on = .NATURAL` -- and `dimd` is one of those natural keys. The
-# payload is
-#     p0 = mu       * (1 - parf)          background ("unexposed") incidence
-#     m0 = mu_mrtl  * (1 - parf_mrtl)     background disease mortality
-# where `mu` is the OBSERVED, decile-specific rate. So p0/m0 carry the part of
-# the deprivation gradient the modelled risk factors do not explain, and which
-# decile's version a simulant receives is decided by the value of `dimd` at the
-# moment gen_parf() runs.
+# WHY THIS EXISTS (GitHub issue #12)
+# ----------------------------------
+# The model keys the two halves of the deprivation gradient on different
+# variables:
+#   * `qimd` keys every exposure-distribution table, the smoking sub-model
+#     (simsmok) and the one quintile-stratified RR, sbp on htn
+#     (inputs/RR/sbp~htn.csvy, looked up in set_rr()). That is the MODELLED
+#     channel, and this function leaves it alone: a forced `qimd` acts under
+#     either setting (through sbp~htn even when no exposure is regenerated).
+#   * `dimd` keys everything NON-MODELLED: the cached PARF table joined by
+#     `Disease$gen_parf()` (p0 = mu * (1 - parf), m0 = mu_mrtl * (1 -
+#     parf_mrtl), with `mu` the OBSERVED decile-specific rate), the
+#     initial-prevalence look-up in set_init_prvl(), the observed incidence and
+#     case-fatality rates (`mu`, `mu1`, `mu2`) looked up in set_incd_prb() and
+#     set_mrtl_prb(), the per-decile calibration factors `clbfctr` both of them
+#     join, the mortality calibration multiplier `mrtl_clbr` (looked up in
+#     run_sim() right after this function), the 72 disease-on-disease RR
+#     tables stratified by `dimd` (set_rr()), and the stochastic
+#     disease-duration predictor in simcpp.
+#     Nothing in the modelled channel reads `dimd` (no exposure table is keyed
+#     on it, and simsmok reads `qimd` only).
+# So "the non-modelled gradient stays where it was" means exactly "`dimd` stays
+# where it was", for every one of those consumers. Holding `dimd` at the
+# original decile from the end of the primary-prevention scenario onwards makes
+# a scenario that rewrites `dimd` and `qimd` under `"original"` identical, row
+# for row, to one that rewrites `qimd` alone.
 #
-# gen_parf() runs AFTER the primary-prevention scenario (so that
-# `set_init_prvl()` sees the scenario world -- see run_sim()). A scenario that
-# rewrites `dimd` to model deprivation change would therefore hand every
-# simulant the target decile's background risk as an unavoidable side effect of
-# the call order, moving the non-modelled gradient whether or not that was
-# intended. The measured size of that side effect is large: for COPD the
-# most-deprived decile's p0 is ~2.6x the least-deprived's, and the residual
-# all-cause mortality m0 ~1.4x.
+# Until 2026-12-02 only gen_parf() + set_init_prvl() saw the original decile
+# (they were wrapped in a temporary swap); everything after them ran on the
+# forced one. That split one quantity in two: `clbfctr(d)` is, by construction,
+# the factor that makes `p0(d) * RR` reproduce decile d's observed incidence, so
+# `p0(d) * clbfctr(d)` is decile d's calibrated background risk, and pairing the
+# original decile's p0 with the target decile's clbfctr gave a background of
+# neither. Measured on the stock design (n = 50 000, claude_process/issue12/),
+# incidence `clbfctr` runs from 0.53 to 2.2 with a deprivation gradient, so a
+# simulant moved from decile 1 to decile 10 had its incidence scaled by 0.84 to
+# 1.20 (asthma 0.85, lung cancer in women 1.20) on top of the genuine effect of
+# its new exposures; diseases whose rates are looked up directly (no PARF)
+# received the target decile's whole observed rate.
 #
-# Which of the two is wanted is a modelling choice, so it is stated by the
-# scenario (`update_primary_prevention_scn(fn, parf_deprivation = ...)`) and
-# applied here, rather than inferred from call order.
-#
-# The `dimd` axis is exactly the non-modelled channel: every exposure
-# distribution table and the whole smoking sub-model are keyed on `qimd`
-# instead, so a scenario that rewrites both keeps its modelled effect in full
-# under either setting.
+# There is no swap back: nothing after this point needs the forced decile, and
+# every output is stratified by the original one anyway (run_sim() restores
+# `dimd` from `dimd_orig` after simcpp(), which is what un-forces it under
+# `"scenario"`).
 #
 # @param pop A data.table (`sp$pop`), modified by reference.
-# @param parf_deprivation `"original"` to swap, anything else to do nothing.
-# @param expr Expression evaluated with the chosen `dimd` in place.
-# @return `TRUE` if a swap happened, `FALSE` otherwise, invisibly.
+# @param parf_deprivation `"original"` or `"scenario"`.
+# @return The number of rows whose `dimd` was reset, invisibly. 0 when the
+#   scenario left `dimd` alone, in which case `pop` is not touched at all.
 # @noRd
-with_original_dimd <- function(pop, parf_deprivation, expr) {
-  swapped <- identical(parf_deprivation, "original") &&
-    all(c("dimd", "dimd_orig") %chin% names(pop)) &&
-    !identical(pop[["dimd"]], pop[["dimd_orig"]])
-
-  if (swapped) {
-    # `dimd_scn` is deliberately a third column rather than a saved vector:
-    # `expr` may add or drop rows' worth of work but never reorders sp$pop, and
-    # keeping it in the table means the restore is a plain column swap that
-    # cannot silently mis-align.
-    data.table::set(pop, NULL, "dimd_scn", pop[["dimd"]])
-    data.table::set(pop, NULL, "dimd", pop[["dimd_orig"]])
-    on.exit(
-      {
-        data.table::set(pop, NULL, "dimd", pop[["dimd_scn"]])
-        data.table::set(pop, NULL, "dimd_scn", NULL)
-      },
-      add = TRUE
+hold_original_dimd <- function(pop, parf_deprivation) {
+  if (!(is.character(parf_deprivation) && length(parf_deprivation) == 1L &&
+          parf_deprivation %in% c("original", "scenario"))) {
+    stop("parf_deprivation must be \"original\" or \"scenario\".", call. = FALSE)
+  }
+  if (parf_deprivation == "scenario") {
+    return(invisible(0L))
+  }
+  if (!all(c("dimd", "dimd_orig") %chin% names(pop))) {
+    stop(
+      "hold_original_dimd() needs both `dimd` and its pre-scenario snapshot ",
+      "`dimd_orig` (taken by run_sim() before the primary-prevention scenario).",
+      call. = FALSE
     )
   }
+  d <- pop[["dimd"]]
+  o <- pop[["dimd_orig"]]
+  # The common case -- a scenario that does not model deprivation change --
+  # must leave sp$pop bit-for-bit as it was.
+  if (identical(d, o)) {
+    return(invisible(0L))
+  }
+  dc <- as.character(d)
+  oc <- as.character(o)
+  n_changed <- sum(xor(is.na(dc), is.na(oc)) |
+                     (!is.na(dc) & !is.na(oc) & dc != oc))
+  # A copy, so that `dimd` and `dimd_orig` never share memory: an in-place edit
+  # of one (e.g. by a secondary-prevention scenario) must not change the other.
+  # Replacing the whole column also restores its class and levels, should the
+  # scenario have changed them.
+  data.table::set(pop, NULL, "dimd", data.table::copy(o))
+  invisible(n_changed)
+}
 
-  force(expr)
-  invisible(swapped)
+# init_prvl_alloc_strata ----
+# The strata within which set_init_prvl() COUNTS (`ncases`) and REALLOCATES
+# (select_wrswor_by()) the initial prevalent cases of an incidence-type > 1
+# disease: the keys of the prevalence table (year, age, sex, dimd, ...), plus
+# the pre-scenario decile `dimd_orig` when, and only when, some row's `dimd` is
+# not its pre-scenario value -- i.e. under `parf_deprivation = "scenario"`
+# after a scenario that forced `dimd` (under "original" hold_original_dimd()
+# has already put the original decile back).
+#
+# WHY (found on the Ineq scenarios, 2026-12-03)
+# ---------------------------------------------
+# set_init_prvl() draws one Bernoulli per row at the stratum's observed
+# prevalence, counts the successes per stratum and then reallocates that many
+# cases within the stratum by risk-factor weight. A simulant forced into decile
+# d' joins the strata of the simulants who were in d' all along -- for the
+# entrants (age ageL, year > init_year) from sc_year on. The movers' lagged
+# exposures still reflect their old quintile for years after sc_year, so they
+# carry larger weights and drew cases away from the never-moved simulants:
+# under the Ineq UE Non-Modelled arm the never-moved least-deprived entrants'
+# anxiety/depression prevalence at entry fell from 13.4% to 12.0% (n = 20 000,
+# 1 iteration), and the never-moved simulants' lifecourse differed from sc0 in
+# every Non-Modelled arm (0 rows in every Modelled one). A scenario's movers
+# must not change the initial disease state of anyone it did not move.
+# With `dimd_orig` as an extra key, every never-moved simulant (dimd ==
+# dimd_orig) is counted and reallocated in exactly its baseline stratum, and
+# the movers form strata of their own -- with the FORCED decile's prevalence,
+# since the prevalence look-up itself stays on `dimd`.
+#
+# A no-op, returning `strata` unchanged, whenever no decile was forced: in the
+# baseline (run_sim() snapshots `dimd_orig := dimd`), under "original", and in
+# every scenario that leaves `dimd` alone. set_init_prvl() buffers `dimd_orig`
+# with `dimd` (its year == init_year - 1 buffer), so the two stay comparable
+# row by row.
+#
+# @param pop A data.table (`sp$pop`).
+# @param strata Character: the prevalence table's key columns.
+# @return `strata`, or `c(strata, "dimd_orig")`.
+# @noRd
+init_prvl_alloc_strata <- function(pop, strata) {
+  if (!"dimd" %chin% strata ||
+        !all(c("dimd", "dimd_orig") %chin% names(pop)) ||
+        "dimd_orig" %chin% strata) {
+    return(strata)
+  }
+  if (identical(pop[["dimd"]], pop[["dimd_orig"]])) {
+    return(strata)
+  }
+  c(strata, "dimd_orig")
 }
 
 # select_wrswor_by ----

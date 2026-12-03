@@ -322,11 +322,11 @@ IMPACTncd$update_primary_prevention_scn(
 )
 ```
 
-The forced values drive the simulation, but every **output** (lifecourse,
-summaries, tables, equity indices, exposure tables) is stratified by each
-simulant's **original**, pre-scenario deprivation, so results remain
-interpretable as "what happened to the people who started out deprived". That
-snapshot-and-restore is automatic.
+Whichever of the forced values drive the simulation (see below), every
+**output** (lifecourse, summaries, tables, equity indices, exposure tables) is
+stratified by each simulant's **original**, pre-scenario deprivation, so results
+remain interpretable as "what happened to the people who started out deprived".
+That snapshot-and-restore is automatic.
 
 #### `dimd` and `qimd` are two different channels
 
@@ -335,12 +335,13 @@ variables**, which is what lets you choose between them:
 
 | Variable | What it keys | Channel |
 |:---------|:-------------|:--------|
-| `qimd` | every exposure distribution table, and the whole smoking sub-model | **modelled** — the risk factors the model represents explicitly |
-| `dimd` | the cached PARF table (`p0` background incidence, `m0` background disease mortality), the disease-burden inputs, and stochastic disease duration | **non-modelled** — the part of the gradient the modelled risk factors do *not* explain |
+| `qimd` | every exposure distribution table, the whole smoking sub-model, and the relative risk of systolic blood pressure on hypertension (the only relative risk stratified by quintile) | **modelled** — the risk factors the model represents explicitly |
+| `dimd` | the cached PARF table (`p0` background incidence, `m0` background disease mortality), initial prevalence, the observed incidence and case-fatality rates and the per-decile calibration factors applied to them (including the mortality calibration multiplier), the disease-on-disease relative risks stratified by deprivation, and stochastic disease duration | **non-modelled** — the part of the gradient the modelled risk factors do *not* explain |
 
-Rewriting `qimd` regenerates each simulant's risk factors from the target
-quintile's distributions. Rewriting `dimd` additionally moves their *observed*,
-decile-specific background rates. In England the second channel is much the
+Rewriting `qimd` (and regenerating the exposures from it, which your scenario
+function does) gives each simulant the target quintile's risk factors. Rewriting
+`dimd` can additionally move their *observed*, decile-specific background rates.
+Nothing in the modelled channel reads `dimd`. In England the second channel is much the
 larger of the two for many outcomes, because the modelled biomarkers carry
 little of the deprivation gradient (mean SBP differs by under 1% between the
 extreme quintiles, and total cholesterol is slightly *inverse*), while the
@@ -348,15 +349,14 @@ non-modelled background risk differs by up to threefold (COPD, psychosis).
 
 #### Choosing, with `parf_deprivation`
 
-`Disease$gen_parf()` runs after your scenario and joins the cached PARF table
-onto the population on its natural keys — one of which is `dimd`. So which
-decile's background risk each simulant ends up with would otherwise depend on
-the order in which the framework happens to call things. It is an explicit
-argument instead:
+Everything keyed on `dimd` runs after your scenario function, so whether a
+forced `dimd` reaches it is an explicit argument rather than a side effect of
+call order:
 
 ```{r, parf-dep, eval = FALSE}
 # "Modelled": only the regenerated exposures act. The non-modelled gradient
-# stays as it was. This is the default.
+# stays as it was: every dimd-keyed input uses the original decile. This is
+# the default.
 IMPACTncd$update_primary_prevention_scn(my_scenario_fn)
 IMPACTncd$run(1:n_runs, multicore = TRUE, "modelled_scn")
 
@@ -376,14 +376,33 @@ The argument has **no effect whatsoever** on a scenario that leaves `dimd`
 alone, so you never need to think about it unless you are modelling deprivation
 change.
 
-One caveat, so you are not surprised by it. `set_incd_prb()` separately
-calibrates incidence to the observed rate at `init_year`, grouped on `dimd`.
-If your scenario changes deprivation only from a **future** year onwards, that
-calibration is computed on the original deciles and the effect is second-order.
-If it rewrites deprivation **at or before `init_year`** (a "change the past"
-scenario), the calibration is taken at the forced decile, so incidence is partly
-re-calibrated to it whatever `parf_deprivation` says — treat the modelled /
-non-modelled split as partial in that case.
+With `"original"` the forced `dimd` is put back straight after your scenario
+function returns and is not used anywhere in the simulation, so rewriting
+`dimd` and `qimd` gives exactly the same result as rewriting `qimd` alone (the
+secondary-prevention scenario also sees the original decile). This is what
+keeps the modelled / non-modelled decomposition clean: the background rate of
+a decile is `p0` times a per-decile calibration factor (the factor that makes
+the model reproduce that decile's observed incidence at `init_year`), and the
+two must come from the same decile.
+
+With `"scenario"`, every one of those inputs follows the forced decile. The
+people you moved still never change anyone else's starting state: simulants
+entering the model (at the lowest simulated age) are given their initial
+conditions within groups of the same year, age, sex and decile, and the people
+moved into a decile form groups of their own, with that decile's prevalence,
+rather than joining the groups of the people who were there all along.
+
+Results of runs that rewrote `dimd` and were made **before 2026-12-02** are not
+comparable with later ones, under either setting (GitHub issue #12). Until then
+`"original"` used the original decile only for the PARF join and initial
+prevalence, while the calibration factors, the directly looked-up rates, the
+relative risks and disease duration followed the forced one; and `"scenario"`
+kept the original decile's mortality calibration multiplier (`mrtl_clbr`, from
+`inputs/mortality/mrtl_clb.fst`), which was looked up before the scenario ran.
+Under `"scenario"`, results made before **2026-12-03** also differ for the
+people a scenario did not move: entrants moved into a decile shared its
+initial-prevalence groups, and, carrying the higher risks of their old
+quintile, took some of its residents' cases. Re-run such arms.
 
 ### Scenarios share their random numbers with the baseline
 

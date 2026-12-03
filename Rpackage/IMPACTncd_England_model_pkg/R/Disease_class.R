@@ -709,7 +709,8 @@ Disease <-
       #'   (where present in `sp$pop`):
       #'
       #'   - all `*_curr_xps` exposure columns
-      #'   - strata: `sex`, `dimd`, `qimd`, `ethnicity`, `sha`
+      #'   - strata: `sex`, `dimd` (with its pre-scenario snapshot
+      #'     `dimd_orig`), `qimd`, `ethnicity`, `sha`
       #'   - socioeconomic: `income`, `education`
       #'
       #'   `age` is deliberately excluded because it is structurally tied
@@ -769,6 +770,18 @@ Disease <-
       #'   scenario modifying `sp$pop` in place, without adding, removing or
       #'   reordering rows, which `run_sim()` checks.
       #'
+      #'   **Deprivation-change scenarios**: the cases are counted and
+      #'   reallocated within the prevalence strata, but under
+      #'   `parf_deprivation = "scenario"` a simulant whose `dimd` the scenario
+      #'   forced is kept apart from the simulants who were in that decile all
+      #'   along: the pre-scenario decile `dimd_orig` is then an extra key of
+      #'   the allocation strata (not of the prevalence look-up, so movers get
+      #'   their new decile's prevalence). Movers therefore never draw cases
+      #'   away from, or add cases to, anyone the scenario did not move, whose
+      #'   initial disease state stays identical to the baseline's. Nothing
+      #'   changes when no decile was forced (the baseline, `"original"`, or a
+      #'   scenario that leaves `dimd` alone).
+      #'
       #' @param sp A SynthPop object containing the synthetic population.
       #' @param design_ A Design object with the simulation parameters.
       #' @return The invisible self for chaining.
@@ -799,12 +812,14 @@ Disease <-
             # excluded — it is structurally year-1 at year == prev_year, so
             # buffering would shift prevalence lookup to a younger stratum
             # and alter the baseline. `year` and `pid` are row identifiers
-            # and never buffered.
+            # and never buffered. `dimd_orig` (run_sim()'s pre-scenario
+            # snapshot) goes with `dimd`, so that init_prvl_alloc_strata()
+            # compares the two on the same year's values.
             .buffer_cols <- unique(c(
               grep("_curr_xps$", names(sp$pop), value = TRUE),
               intersect(
                 c(
-                  "sex", "dimd", "qimd", "ethnicity", "sha",
+                  "sex", "dimd", "dimd_orig", "qimd", "ethnicity", "sha",
                   "income", "education"
                 ),
                 names(sp$pop)
@@ -973,13 +988,21 @@ Disease <-
                 !(length(private$rr) == 1L &&
                   paste0(self$name, "_prvl~", self$name) %in% names(private$rr))
             ) {
+              # The strata the cases are counted and reallocated in: the
+              # prevalence table's keys, plus the pre-scenario decile when a
+              # scenario forced dimd (parf_deprivation = "scenario"), so that
+              # movers never share -- and draw cases from -- the strata of the
+              # simulants they joined. Unchanged when no decile was forced.
+              # See init_prvl_alloc_strata(). (mu above stays keyed on the
+              # forced dimd: movers get their new decile's prevalence.)
+              alloc_strata <- init_prvl_alloc_strata(sp$pop, strata)
               # ncases is the number of prevalent cases expected in each stratum
               tt <- sp$pop[
                 get(namprvl) > 0,
                 .("ncases" = .N),
-                by = eval(strata)
+                by = eval(alloc_strata)
               ]
-              absorb_dt(sp$pop, tt, on = strata) # no lookup_dt as tt not a lu_tbl
+              absorb_dt(sp$pop, tt, on = alloc_strata) # no lookup_dt as tt not a lu_tbl
               setnafill(sp$pop, "c", fill = 0, cols = "ncases")
 
               # Generate unique name using the relevant RR and lags
@@ -1015,7 +1038,7 @@ Disease <-
               dqset.seed(.dq_seed_for("set_init_prvl", private$seed, sp$mc, 3L)) # not mc_aggr
               sel <- select_wrswor_by(
                 sp$pop,
-                by = strata,
+                by = alloc_strata,
                 size = "ncases",
                 weight = "disease_wt",
                 rexp = dqrexp(nrow(sp$pop))

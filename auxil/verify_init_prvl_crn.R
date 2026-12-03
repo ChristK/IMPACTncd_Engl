@@ -40,10 +40,20 @@
 #                     arm; parf_deprivation = "scenario": the cached PARF
 #                     table is joined at the forced dimd).
 #   dimd_future_orig  the same forced deprivation as dimd_future, but with the
-#                     default parf_deprivation = "original": the PARF join and
-#                     the initial-prevalence look-up use the pre-scenario
-#                     dimd, which with_original_dimd() swaps in and back out
-#                     again -- a code path neither other arm takes.
+#                     default parf_deprivation = "original". Since GitHub
+#                     issue #12 (2026-12-02) "original" holds the
+#                     pre-scenario dimd for the WHOLE simulation
+#                     (hold_original_dimd()), so its dimd rewrite reaches
+#                     nothing. It still ACTS from sc_year, through the forced
+#                     qimd: the RR of sbp on htn (inputs/RR/sbp~htn.csvy) is
+#                     stratified by qimd and looked up in set_rr(), so
+#                     hypertension -- and everything downstream of it --
+#                     follows the forced quintile even though no exposure is
+#                     regenerated. (Verified 2026-12-03: as a "must equal sc0"
+#                     control it failed in htn, hf, pain, andep, constipation
+#                     and the cms columns.) That "original" neutralises a
+#                     dimd-ONLY rewrite is checked by
+#                     auxil/verify_parf_deprivation_original.R (check B).
 #
 # Each non-baseline lifecourse is joined to sc0's on (pid, year) and compared,
 # separately for rows before sc_year ("pre") and from sc_year on ("post"), on
@@ -246,7 +256,11 @@ MARKER   <- file.path(BASE_DIR, ".verify_init_prvl_crn")
 
 MC          <- 1:2  # Monte Carlo iterations (integer, as run() requires)
 SCENARIOS   <- c("noop_future", "xps_future", "dimd_future", "dimd_future_orig")
-ACTIVE_SCN  <- c("xps_future", "dimd_future", "dimd_future_orig") # they act
+# They act from sc_year. dimd_future_orig does too, although under
+# parf_deprivation = "original" its dimd rewrite reaches nothing since issue
+# #12: its forced qimd still keys the sbp -> htn RR (see the header).
+ACTIVE_SCN  <- c("xps_future", "dimd_future", "dimd_future_orig")
+NULL_SCN    <- c("noop_future") # must equal sc0 everywhere
 PARF_DEPRIVATION <- c(
   noop_future = "original", xps_future = "original",
   dimd_future = "scenario", dimd_future_orig = "original"
@@ -1035,14 +1049,14 @@ for (scn in SKIPPED_SCN) {
 }
 SC_LONG <- 2000L + SC_YEAR_SHORT
 
-# A. negative control
-if ("noop_future" %in% CMP_SCN) for (mc_ in MC) {
-  s <- summary_dt[scenario == "noop_future" & mc == mc_]
+# A. negative controls
+for (scn in intersect(NULL_SCN, CMP_SCN)) for (mc_ in MC) {
+  s <- summary_dt[scenario == scn & mc == mc_]
   say(clean(s), sprintf(
-    "A. noop_future == sc0 in every row, column and year (mc %d)%s", mc_,
+    "A. %-16s == sc0 in every row, column and year (mc %d)%s", scn, mc_,
     if (clean(s)) "" else if (nrow(s) == 0L) " -- no rows compared" else
       paste0(" -- differing: ", paste(unique(by_col[
-        scenario == "noop_future" & mc == mc_ & n_diff > 0L, column]),
+        scenario == scn & mc == mc_ & n_diff > 0L, column]),
         collapse = ", "))
   ))
 }

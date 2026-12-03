@@ -780,8 +780,9 @@ IMPACTncd$run(1:n_runs, multicore = TRUE, "sc1")
 ```
 
 **Deprivation-change scenarios**: if a scenario forces a simulant's `dimd`/`qimd`
-(to model a deprivation-reduction policy), those forced values drive the simulation
-(they are live covariates for disease incidence/duration and smoking), but ALL outputs
+(to model a deprivation-reduction policy), a forced `qimd` drives the modelled channel
+(exposures, smoking) and a forced `dimd` drives the non-modelled channel only under
+`parf_deprivation = "scenario"` (next paragraph), but ALL outputs
 (lifecourse, summaries, tables, equity, xps) are stratified by each simulant's **original**
 pre-scenario deprivation. The original is snapshotted before the scenario runs and restored
 after `simcpp()` automatically (in `Simulation_class.R` `run_sim`); scenarios that don't
@@ -789,13 +790,23 @@ touch `dimd`/`qimd` are unaffected.
 
 **`dimd` vs `qimd` are two different channels — `parf_deprivation` (2026-09-02).**
 `qimd` keys **every** exposure distribution table (all 36 in
-`inputs/exposure_distributions/`) and the whole smoking sub-model (`simsmok.cpp`
-reads `qimd`, and `qimd_sc` for its scenario variant): it is the **modelled**
-channel. `dimd` keys the cached PARF table (`simulation/parf/`), every
-disease-burden input (`*_prvl`, `*_incd`, `*_ftlt`, `*_dur`) and
-`IMPACTncd_sim.cpp`'s stochastic disease-duration predictor: it is the
+`inputs/exposure_distributions/`), the whole smoking sub-model (`simsmok.cpp`
+reads `qimd`, and `qimd_sc` for its scenario variant) and the one RR stratified
+by quintile, SBP on hypertension (`inputs/RR/sbp~htn.csvy`, looked up in
+`set_rr()`): it is the **modelled** channel. `dimd` keys the cached PARF table (`simulation/parf/`), every
+disease-burden input (`*_prvl`, `*_incd`, `*_ftlt`, `*_dur`), the per-decile
+calibration factors `clbfctr` of `set_incd_prb()`/`set_mrtl_prb()`, the mortality
+calibration multiplier `mrtl_clbr` (`inputs/mortality/mrtl_clb.fst`), the 72 of 147
+RR files that are stratified by `dimd` (all disease-on-disease; no exposure RR is)
+and `IMPACTncd_sim.cpp`'s stochastic disease-duration predictor: it is the
 **non-modelled** channel — the part of the deprivation gradient the modelled
-risk factors do not explain.
+risk factors do not explain. Nothing in the modelled channel reads `dimd`
+(checked 2026-12-02: no exposure table carries it). At run time `qimd` is read
+by scenario code and by `set_rr()` for `sbp~htn` (`simsmok` runs at synthpop
+generation), so a forced `qimd` moves hypertension under EITHER setting, even
+in a scenario that regenerates no exposure. (An earlier note here said scenario
+code was the only run-time reader; corrected 2026-12-03, when it had made a
+"must equal sc0" control fail.)
 `Disease$gen_parf()` recomputes nothing from a scenario's exposures; it reads the
 cached table and **joins it with `on = .NATURAL`**, and `dimd` is one of those
 keys. Its payload `p0 = mu * (1 - parf)` / `m0 = mu_mrtl * (1 - parf_mrtl)`
@@ -804,14 +815,19 @@ carries the *observed*, decile-specific rates, consumed positionally as
 for the whole horizon. So **when** the join happens decides which decile's
 background risk each simulant gets.
 `update_primary_prevention_scn(fn, parf_deprivation = )` now states it:
-`"original"` (default) joins at the pre-scenario `dimd` — only the regenerated
-exposures act; `"scenario"` keeps the forced `dimd` and transfers the
-non-modelled gradient too. Applied by `with_original_dimd()` (`aux_functions.R`)
-around the `gen_parf()`+`set_init_prvl()` block in `run_sim`, with `on.exit()`
-restoration so a throwing disease cannot leave the rest of the run on the wrong
-deprivation. A **no-op** whenever `dimd == dimd_orig`, so every scenario that
-does not model deprivation change is bit-unaffected; `scenarios/Ineq/` is the
-only script in the repo that rewrites deprivation.
+`"original"` (default) — every `dimd` consumer sees the pre-scenario decile, only
+the regenerated exposures act, and a `dimd` + `qimd` rewrite is **exactly** a
+`qimd`-only rewrite; `"scenario"` keeps the forced `dimd` for the whole run and
+transfers the non-modelled gradient too. Applied ONCE by `hold_original_dimd()`
+(`aux_functions.R`), called in `run_sim` straight after the primary scenario's
+row-identity check and before every `dimd` consumer (the `mrtl_clbr` lookup,
+which therefore now happens AFTER the scenario, PARF join, initial prevalence,
+`set_rr`, `set_incd_prb`, `set_mrtl_prb`, the secondary scenario, `simcpp`); no
+swap back is needed, since outputs are restored from `dimd_orig`
+after `simcpp` anyway. A **no-op** that leaves `sp$pop` untouched whenever
+`dimd == dimd_orig`, so every scenario that does not model deprivation change
+is bit-unaffected; `scenarios/Ineq/` is the only script in the repo that
+rewrites deprivation.
 ⚠️ **This was a silent regression.** Commit `adbf762` (2026-04-28, "move
 set_init_prvl() after the scenario") moved that block from *before* the scenario
 to *after* it, so the framework began doing the re-join unconditionally. The Ineq
@@ -824,17 +840,68 @@ timing alone (most-deprived decile to 0.39x its own value), residual all-cause
 `m0` 17.0%; extreme-decile `p0` ratios reach 3.0x (COPD, psychosis) and 12 of 21
 diseases differ >25%. Net QALYs went 4.9M -> 22.9M on the Modeled arm while the
 Non-Modeled arm reconciled with the old figures once discounting was matched.
-Not covered, deliberately (it is pre-existing and unchanged): `set_incd_prb()`
-computes its own `clbfctr = sum(mu)/sum(rp)` keyed on `.(dimd, sex)` at
-`init_year` and looks `mu` up at the *current* `dimd`. `clbfctr` is a ratio of
-observed to modelled (≈1), so for a **future**-change scenario
-(`sc_year > init_year`, where `init_year`'s `dimd` is still original) the effect
-is second-order. For a **past**-change scenario it is not: `mu` is then taken at
-the forced decile, so incidence is partly re-calibrated to it whatever
-`parf_deprivation` says.
-Tests: `test_parf_deprivation.R` (36). Meaningfulness proof (gitignored, not in
-CI): `claude_process/ineq_diag/verify_parf_test_fails_without_fix.R` neuters
-`with_original_dimd()` and 8 assertions must fail.
+**GitHub issue #12 (fixed 2026-12-02): `"original"` used to stop short.** The
+2026-09-02 fix swapped the original decile in only around `gen_parf()` +
+`set_init_prvl()` (`with_original_dimd()`, now removed); `set_rr`,
+`set_incd_prb`, `set_mrtl_prb` and `simcpp` still ran on the forced `dimd` — as
+they had since long before `adbf762`. So `"original"` paired the original
+decile's `p0`/`m0` with the forced decile's `clbfctr`. But `clbfctr(d) =
+sum(mu)/sum(p0*RR)` over decile d's disease-free `init_year` rows is by
+construction the factor that makes `p0(d)*RR` reproduce decile d's observed
+incidence, so `p0(d)*clbfctr(d)` is ONE quantity, and the pairing gave a
+background of neither decile. The old note here that `clbfctr` "≈1, so
+second-order" was **wrong**: measured (stock design, n = 50k, 1 mc) incidence
+`clbfctr` runs 0.53 (CKD) to 2.2 (asthma, women) with a deprivation gradient;
+a decile-1 -> 10 mover's incidence was scaled by 0.84-0.91 for the
+self-dependent conditions (asthma, pain, alcpr, andep, constipation), 1.20 for
+lung cancer in women, 1.14 dementia (women); non-modelled mortality (men) by
+1.14. Rates without a PARF (`mu` of ra/helo/ibs/t1dm/ctd, `mu2` of
+ra/t1dm/ctd, `mu1` of 10 diseases) took the forced decile's WHOLE observed rate.
+The mirror-image defect, fixed in the same PR: `mrtl_clbr`
+(`inputs/mortality/mrtl_clb.fst`, keyed by `dimd`, multiplies case fatality) was
+looked up BEFORE the scenario, so `"scenario"` kept the original decile's value
+— a material bias: decile 10's multiplier is a median 0.71x decile 1's (5th-95th
+percentile 0.53-1.59 over 2026-43, ages 30-99), so decile-1 movers kept a
+case-fatality multiplier ~1.4x too high. It is now looked up right after the
+hold. So the Ineq **Modelled AND Non-Modelled** arms made before 2026-12-02
+need re-running; the baseline is unaffected (bit-identical). Measurement
+scripts: `claude_process/issue12/` (gitignored).
+A third defect, same PR (found 2026-12-03 on the Ineq arms): under
+`"scenario"`, `set_init_prvl()` counted (`ncases`) and reallocated
+(`select_wrswor_by()`) the initial prevalent cases within the prevalence
+table's strata, keyed on the FORCED `dimd`, so entrants moved into a decile
+shared its residents' strata and -- carrying larger weights, since their
+lagged exposures are their old quintile's for years -- drew cases away from
+them: never-moved least-deprived entrants' anxiety/depression prevalence at
+entry 13.4% -> 12.0% (UE Non-Modelled, n = 20k), and never-moved simulants'
+lifecourse differed from sc0 in every Non-Modelled arm (0 rows in every
+Modelled one). `init_prvl_alloc_strata()` (`aux_functions.R`) adds the
+pre-scenario decile `dimd_orig` to the ALLOCATION strata whenever some row's
+`dimd` was forced (never the prevalence look-up: movers get their new decile's
+prevalence); a no-op in the baseline, under `"original"` and for every scenario
+that leaves `dimd` alone. `dimd_orig` is buffered with `dimd` in the
+`init_year - 1` buffer so the two stay comparable. Ineq Non-Modelled arms made
+before 2026-12-03 need re-running. `auxil/verify_parf_deprivation_original.R`
+cannot see it (its arms change everyone's exposures, so nobody is "never
+moved"); the real-model check is the gitignored
+`claude_process/issue12/ineq_rev/run_ineq_rev_small.R` (check S: never-moved
+simulants' lifecourse == sc0 in the Non-Modelled arms; on the pre-fix build
+3.5k-6.5k rows differ).
+Tests: `test_parf_deprivation.R` (79: the reset and its no-op conditions; replays
+of the PARF, `clbfctr` (`absorb_dt`) and direct-rate joins with a pre-fix
+negative control; issue test 4 in miniature; structural pins that the hold
+precedes every `dimd` consumer in `run_sim`; section 5, the allocation strata:
+the helper's conditions, a replay of the count-and-reallocate step in which
+never-moved simulants equal the baseline with the fix and lose cases with the
+old strata, and pins on `set_init_prvl()`). Meaningfulness proof (gitignored,
+not in CI): `claude_process/issue12/verify_tests_bite.R` — a no-op helper, a hold
+moved to just before `simcpp`, a dropped hold, and `mrtl_clbr` looked up before
+the scenario again each produce failures.
+Real-model verification: `Rscript auxil/verify_parf_deprivation_original.R
+<label> --base-dir=<dir> [--root=] [--lib=] [--compare-to=<label>]
+[--changed=] [--compare-only]` (issue tests 1-4 as checks A-H plus E2 for
+`mrtl_clbr`; on a pre-fix build A, B, the `"original"` half of E and the
+`"scenario"` half of E2 must fail).
 
 **RNG restore in `run_sim` (2026-09-02).** Both scenario hooks saved
 `rs <- .Random.seed` and restored with `set.seed(rs)`. `set.seed()` keeps only
@@ -896,7 +963,9 @@ with the scenarios. Tests: `test_init_prvl_crn.R` (54, incl. a negative control
 with the old pattern and a tripwire on the inline per-row draws). Production
 verification: `Rscript auxil/verify_init_prvl_crn.R <label>
 --base-dir=<dir> [--rebuild]` (or set `IMPACTNCD_VERIFY_DIR`; ~7.5 min, 2
-cores; five arms incl. a no-op negative control; exit 0 = checks A–E pass,
+cores; five arms incl. the negative control `noop_future`; `dimd_future_orig`
+is NOT one, even after issue #12, because its forced `qimd` keys the `sbp~htn`
+RR; exit 0 = checks A–E pass,
 A/B on every lifecourse column). Without `--rebuild` it uses the installed
 build, so it cannot swap the package under another run. The unit tests cannot
 reach the inline duration and diagnosis draws; this can — a mutant that
