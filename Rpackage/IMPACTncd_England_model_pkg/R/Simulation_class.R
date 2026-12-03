@@ -329,11 +329,14 @@ Simulation <-
       #'   different variables, and `parf_deprivation` selects which of them a
       #'   deprivation-change scenario acts on:
       #'
-      #'   - **`qimd`** keys every exposure distribution table and the smoking
-      #'     sub-model (`simsmok`). It is the **modelled** channel: rewriting it
-      #'     (and regenerating the exposures, which the scenario function does)
-      #'     gives each simulant the target quintile's risk factors. It acts
-      #'     under either setting.
+      #'   - **`qimd`** keys every exposure distribution table, the smoking
+      #'     sub-model (`simsmok`) and the one relative risk stratified by
+      #'     quintile, that of systolic blood pressure on hypertension
+      #'     (`inputs/RR/sbp~htn.csvy`). It is the **modelled** channel:
+      #'     rewriting it (and regenerating the exposures, which the scenario
+      #'     function does) gives each simulant the target quintile's risk
+      #'     factors. It acts under either setting; through the `sbp~htn` RR
+      #'     it moves hypertension even if no exposure is regenerated.
       #'   - **`dimd`** keys everything **non-modelled**, i.e. the part of the
       #'     deprivation gradient the modelled risk factors do not explain: the
       #'     cached PARF table, whose `p0` (background incidence) and `m0`

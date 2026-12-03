@@ -740,8 +740,11 @@ weighted_quantile <- function(x, w, probs) {
 # ----------------------------------
 # The model keys the two halves of the deprivation gradient on different
 # variables:
-#   * `qimd` keys every exposure-distribution table and the smoking sub-model
-#     (simsmok). That is the MODELLED channel.
+#   * `qimd` keys every exposure-distribution table, the smoking sub-model
+#     (simsmok) and the one quintile-stratified RR, sbp on htn
+#     (inputs/RR/sbp~htn.csvy, looked up in set_rr()). That is the MODELLED
+#     channel, and this function leaves it alone: a forced `qimd` acts under
+#     either setting (through sbp~htn even when no exposure is regenerated).
 #   * `dimd` keys everything NON-MODELLED: the cached PARF table joined by
 #     `Disease$gen_parf()` (p0 = mu * (1 - parf), m0 = mu_mrtl * (1 -
 #     parf_mrtl), with `mu` the OBSERVED decile-specific rate), the

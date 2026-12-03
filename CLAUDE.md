@@ -790,9 +790,10 @@ touch `dimd`/`qimd` are unaffected.
 
 **`dimd` vs `qimd` are two different channels — `parf_deprivation` (2026-09-02).**
 `qimd` keys **every** exposure distribution table (all 36 in
-`inputs/exposure_distributions/`) and the whole smoking sub-model (`simsmok.cpp`
-reads `qimd`, and `qimd_sc` for its scenario variant): it is the **modelled**
-channel. `dimd` keys the cached PARF table (`simulation/parf/`), every
+`inputs/exposure_distributions/`), the whole smoking sub-model (`simsmok.cpp`
+reads `qimd`, and `qimd_sc` for its scenario variant) and the one RR stratified
+by quintile, SBP on hypertension (`inputs/RR/sbp~htn.csvy`, looked up in
+`set_rr()`): it is the **modelled** channel. `dimd` keys the cached PARF table (`simulation/parf/`), every
 disease-burden input (`*_prvl`, `*_incd`, `*_ftlt`, `*_dur`), the per-decile
 calibration factors `clbfctr` of `set_incd_prb()`/`set_mrtl_prb()`, the mortality
 calibration multiplier `mrtl_clbr` (`inputs/mortality/mrtl_clb.fst`), the 72 of 147
@@ -800,8 +801,12 @@ RR files that are stratified by `dimd` (all disease-on-disease; no exposure RR i
 and `IMPACTncd_sim.cpp`'s stochastic disease-duration predictor: it is the
 **non-modelled** channel — the part of the deprivation gradient the modelled
 risk factors do not explain. Nothing in the modelled channel reads `dimd`
-(checked 2026-12-02: no exposure table carries it; at run time `qimd` is read
-only by scenario code, since `simsmok` runs at synthpop generation).
+(checked 2026-12-02: no exposure table carries it). At run time `qimd` is read
+by scenario code and by `set_rr()` for `sbp~htn` (`simsmok` runs at synthpop
+generation), so a forced `qimd` moves hypertension under EITHER setting, even
+in a scenario that regenerates no exposure. (An earlier note here said scenario
+code was the only run-time reader; corrected 2026-12-03, when it had made a
+"must equal sc0" control fail.)
 `Disease$gen_parf()` recomputes nothing from a scenario's exposures; it reads the
 cached table and **joins it with `on = .NATURAL`**, and `dimd` is one of those
 keys. Its payload `p0 = mu * (1 - parf)` / `m0 = mu_mrtl * (1 - parf_mrtl)`
@@ -934,8 +939,9 @@ with the scenarios. Tests: `test_init_prvl_crn.R` (54, incl. a negative control
 with the old pattern and a tripwire on the inline per-row draws). Production
 verification: `Rscript auxil/verify_init_prvl_crn.R <label>
 --base-dir=<dir> [--rebuild]` (or set `IMPACTNCD_VERIFY_DIR`; ~7.5 min, 2
-cores; five arms incl. two negative controls — `noop_future` and, since issue
-#12, `dimd_future_orig`; exit 0 = checks A–E pass,
+cores; five arms incl. the negative control `noop_future`; `dimd_future_orig`
+is NOT one, even after issue #12, because its forced `qimd` keys the `sbp~htn`
+RR; exit 0 = checks A–E pass,
 A/B on every lifecourse column). Without `--rebuild` it uses the installed
 build, so it cannot swap the package under another run. The unit tests cannot
 reach the inline duration and diagnosis draws; this can — a mutant that

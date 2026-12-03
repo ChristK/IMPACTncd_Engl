@@ -335,7 +335,7 @@ variables**, which is what lets you choose between them:
 
 | Variable | What it keys | Channel |
 |:---------|:-------------|:--------|
-| `qimd` | every exposure distribution table, and the whole smoking sub-model | **modelled** — the risk factors the model represents explicitly |
+| `qimd` | every exposure distribution table, the whole smoking sub-model, and the relative risk of systolic blood pressure on hypertension (the only relative risk stratified by quintile) | **modelled** — the risk factors the model represents explicitly |
 | `dimd` | the cached PARF table (`p0` background incidence, `m0` background disease mortality), initial prevalence, the observed incidence and case-fatality rates and the per-decile calibration factors applied to them (including the mortality calibration multiplier), the disease-on-disease relative risks stratified by deprivation, and stochastic disease duration | **non-modelled** — the part of the gradient the modelled risk factors do *not* explain |
 
 Rewriting `qimd` (and regenerating the exposures from it, which your scenario

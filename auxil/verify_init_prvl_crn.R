@@ -43,11 +43,17 @@
 #                     default parf_deprivation = "original". Since GitHub
 #                     issue #12 (2026-12-02) "original" holds the
 #                     pre-scenario dimd for the WHOLE simulation
-#                     (hold_original_dimd()), and this arm changes nothing
-#                     else that the simulation reads (qimd is read only by
-#                     scenario code, and it regenerates no exposures), so it
-#                     is a second NEGATIVE CONTROL: it must equal sc0
-#                     everywhere. (Before that fix it acted from sc_year.)
+#                     (hold_original_dimd()), so its dimd rewrite reaches
+#                     nothing. It still ACTS from sc_year, through the forced
+#                     qimd: the RR of sbp on htn (inputs/RR/sbp~htn.csvy) is
+#                     stratified by qimd and looked up in set_rr(), so
+#                     hypertension -- and everything downstream of it --
+#                     follows the forced quintile even though no exposure is
+#                     regenerated. (Verified 2026-12-03: as a "must equal sc0"
+#                     control it failed in htn, hf, pain, andep, constipation
+#                     and the cms columns.) That "original" neutralises a
+#                     dimd-ONLY rewrite is checked by
+#                     auxil/verify_parf_deprivation_original.R (check B).
 #
 # Each non-baseline lifecourse is joined to sc0's on (pid, year) and compared,
 # separately for rows before sc_year ("pre") and from sc_year on ("post"), on
@@ -55,15 +61,13 @@
 # with per-column differing counts and the earliest differing year. The checks
 # below decide the exit status (0 only if every check passes):
 #
-#   A. noop_future and dimd_future_orig == sc0 everywhere: every column,
-#      every year, row set included (CRN negative control; for
-#      dimd_future_orig also the issue-#12 property that "original"
-#      neutralises a dimd rewrite).
-#   B. xps_future and dimd_future == sc0 in every column of
+#   A. noop_future == sc0 everywhere: every column, every year, row set
+#      included (CRN negative control).
+#   B. xps_future, dimd_future and dimd_future_orig == sc0 in every column of
 #      every row before sc_year, row set included. This is the property issue
 #      #8 says is violated, so on UNFIXED code these checks are EXPECTED to
 #      fail.
-#   C. the same two DIFFER from sc0 from sc_year on (positive control: the
+#   C. the same three DIFFER from sc0 from sc_year on (positive control: the
 #      scenarios genuinely act, so B cannot pass vacuously). C looks only at
 #      the OUTCOME columns (*_prvl, *_dgns, cms*, all_cause_mrtl) and at the
 #      row set (a death that moved), not at every column: its job is to show
@@ -252,10 +256,11 @@ MARKER   <- file.path(BASE_DIR, ".verify_init_prvl_crn")
 
 MC          <- 1:2  # Monte Carlo iterations (integer, as run() requires)
 SCENARIOS   <- c("noop_future", "xps_future", "dimd_future", "dimd_future_orig")
-ACTIVE_SCN  <- c("xps_future", "dimd_future") # they act
-# Must equal sc0 everywhere. dimd_future_orig is one since issue #12: under
-# parf_deprivation = "original" a dimd rewrite no longer reaches the simulation.
-NULL_SCN    <- c("noop_future", "dimd_future_orig")
+# They act from sc_year. dimd_future_orig does too, although under
+# parf_deprivation = "original" its dimd rewrite reaches nothing since issue
+# #12: its forced qimd still keys the sbp -> htn RR (see the header).
+ACTIVE_SCN  <- c("xps_future", "dimd_future", "dimd_future_orig")
+NULL_SCN    <- c("noop_future") # must equal sc0 everywhere
 PARF_DEPRIVATION <- c(
   noop_future = "original", xps_future = "original",
   dimd_future = "scenario", dimd_future_orig = "original"
