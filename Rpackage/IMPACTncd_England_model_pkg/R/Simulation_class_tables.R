@@ -2825,6 +2825,18 @@ Simulation$set("private", "export_main_tables", function(
           prvl_for_ftlt[, year := year + 2000L]
           add_qimd_from_dimd(prvl_for_ftlt)
           add_agegrp_from_age(prvl_for_ftlt)
+          # The ftlt join below (absorb_dt) is only correct if the denominator
+          # is unique on the columns it joins on: with duplicate keys it
+          # silently takes the last match. Fail loudly instead -- once per
+          # population, not per metric.
+          ftlt_keys <- setdiff(intersect(names(tt_base), names(prvl_for_ftlt)),
+                               "popsize")
+          if (anyDuplicated(prvl_for_ftlt, by = ftlt_keys) > 0L) {
+            stop("case fatality: the prvl summary is not unique on its join ",
+                 "keys with dis_mrtl (", paste(ftlt_keys, collapse = ", "),
+                 "), so the prevalence denominator would be mis-assigned.",
+                 call. = FALSE)
+          }
         }
       }
 
@@ -2902,20 +2914,31 @@ Simulation$set("private", "export_main_tables", function(
         # while `tt_base` is reused by every later metric in this source group.
         tt <- copy(tt_base)
 
-        # Handle two_agegrps transformation
-        if (two_agegrps) collapse_two_agegrps(tt, two_agegrps_split_age)
-
-        # For case fatality, add prevalence denominator. The denominator MUST be
-        # collapsed on the same split, or absorb_dt()'s natural join on `agegrp`
-        # would match nothing and every case-fatality row would be dropped.
+        # For case fatality, add the prevalence denominator. This join MUST run
+        # on the 5-year bands, i.e. BEFORE the two_agegrps relabel below.
+        # absorb_dt() is a data.table join-UPDATE (`x[i, v := i.v, on = keys]`),
+        # which silently gives every x row the value of the LAST matching i row.
+        # On the bands both sides are unique per key (checked when
+        # `prvl_for_ftlt` is loaded), so the join is 1:1. Relabelling first
+        # (as this code did until 2026-12-09) gave each band's deaths the
+        # prevalence of whichever band of its group came last: every
+        # tables2agegrps/ case-fatality table was wrong. On the 2026-12
+        # Ethnicity run the published medians were off by a median factor of
+        # 0.5 (30-64) and 9 (65-99, some Inf; lung cancer 2.81 vs 0.144), and
+        # even the ESP ones, which have no age split, by a median 1.4x
+        # (0.35-9.8x). Relabelling AFTER the join is exact, because
+        # tbl_smmrs_core() then sums deaths and prevalence within the strata.
         if (grepl("^ftlt", what) && !is.null(prvl_for_ftlt)) {
           t1 <- copy(prvl_for_ftlt)
           setnames(t1, "popsize", "nonmodelled_prvl")
-          if (two_agegrps) collapse_two_agegrps(t1, two_agegrps_split_age)
           absorb_dt(tt, t1)
           tt <- tt[nonmodelled_prvl > 0]
           rm(t1)
         }
+
+        # Handle two_agegrps transformation (a relabel; the group-by in
+        # tbl_smmrs_core() does the aggregation).
+        if (two_agegrps) collapse_two_agegrps(tt, two_agegrps_split_age)
 
         # Generate tables. The qalys / net_qalys / costs / net_costs metrics are
         # expanded to one block of rows per discount level, tagged in a

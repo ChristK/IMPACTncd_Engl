@@ -16,6 +16,10 @@
 #      rather than hard-coded 30..99, and a split that would cut a band in half
 #      is rejected in the parent rather than silently mis-binning.
 #
+#   C. Case fatality joins its prevalence denominator on the 5-year bands and
+#      relabels AFTERWARDS (section 7). Relabelling first made the join
+#      many-to-one, and every tables2agegrps/ case-fatality table was wrong.
+#
 # The load-bearing correctness property throughout: the collapse is a
 # RELABELLING done before the group-by, so a collapsed count must equal the sum
 # of the constituent 5-year bands. Every "it worked" assertion below is that
@@ -217,3 +221,140 @@ for (f in c("export_main_tables", "export_all_cause_mrtl_tables",
   expect_equal(eval(fm$two_agegrps_split_age), 65L,
                info = paste0(f, ": split-age default agrees with export_tables()"))
 }
+
+# ===========================================================================
+# 7. Case fatality: the prevalence denominator is joined on the 5-year bands
+# ===========================================================================
+# export_main_tables() builds case fatality as deaths (dis_mrtl) / prevalence
+# (prvl), joining the denominator with absorb_dt() -- a data.table join-UPDATE,
+# which silently gives each row the value of the LAST matching row when keys
+# are duplicated. Until 2026-12-09 both tables were relabelled into the two
+# groups BEFORE that join, so each 5-year band's deaths got the prevalence of
+# whichever band of its group came last: on the Ethnicity run, 65-99 lung
+# cancer case fatality was published as 2.81 (correct: 0.144), and even the
+# ESP tables (no agegrp in the strata) were off by a median 1.4x.
+#
+# The earlier fixtures could not see it: they carry ONE band per group, so the
+# relabel created no duplicate keys. This one carries all 14 bands, with
+# prevalence strongly band-dependent and one zero-population band, so
+# "last band wins" and "own band" give different answers everywhere.
+mk_main_sources <- function(dup_prvl = FALSE) {
+  g <- CJ(mc = 1:3, scenario = "sc0", year = 19:20, agegrp = BANDS,
+          sex = c("men", "women"),
+          dimd = c("1 most deprived", "10 least deprived"), sorted = FALSE)
+  b <- match(g$agegrp, BANDS)
+  k <- g$mc + 10L * (g$year - 19L) + 1000L * match(g$sex, c("men", "women"))
+  # One empty band (the LAST band of its group, i.e. the one the old join
+  # copied onto every 65-99 row of this cell, dropping them all).
+  empty <- g$mc == 2L & g$year == 20L & g$sex == "women" &
+    g$dimd == "1 most deprived" & g$agegrp == "95-99"
+  id <- g[, .(mc, scenario, year, agegrp, sex, dimd)]
+  z <- function(x) fifelse(empty, 0, as.numeric(x))
+  prvl <- cbind(id, data.table(
+    popsize     = z(6000 - 300 * b + k %% 11L),
+    chd_prvl    = z(5 * b^2 + k %% 7L),
+    stroke_prvl = z(3 * b^2 + 2 * b + k %% 5L)))
+  if (dup_prvl) prvl <- rbind(prvl, prvl[1L])
+  # dis_mrtl carries popsize too, as the real summary does (the dis_mrtl
+  # metrics divide by it); it is NOT a join key, the exporter renames the
+  # prvl side's popsize to nonmodelled_prvl first.
+  dis_mrtl <- cbind(id, data.table(
+    chd_deaths         = z(1 + b + k %% 5L),
+    stroke_deaths      = z(2 + 2 * b + k %% 3L),
+    nonmodelled_deaths = z(3 + 4 * b + k %% 7L),
+    popsize            = prvl$popsize[seq_len(nrow(id))]))
+  list(prvl = prvl, dis_mrtl = dis_mrtl)
+}
+
+# Re-parent the REAL export_main_tables() and tbl_smmrs_core() onto a stub
+# self/private (same harness as test_export_main_tables_working_copy.R). Only
+# the sources above are offered, so only the prvl and dis_mrtl families run.
+run_main_ftlt <- function(sources, two_agegrps, strata) {
+  dir <- tempfile("ftlt_"); dir.create(dir, recursive = TRUE)
+  env <- new.env(parent = asNamespace("IMPACTncdEngland"))
+  env$self <- list(design = list(sim_prm = list(logs = FALSE, diseases = NULL)))
+  core <- Simulation$private_methods$tbl_smmrs_core
+  environment(core) <- env
+  env$private <- list(
+    read_summary_dataset = function(summary_type, standardization) {
+      s <- sources[[summary_type]]
+      if (is.null(s)) NULL else copy(s)
+    },
+    tbl_smmrs_core = core
+  )
+  f <- Simulation$private_methods$export_main_tables
+  environment(f) <- env
+  f(prbl = PRBL, baseline_year = 2019L, output_dir = dir, tables_dir = dir,
+    comparator_scenario = "sc0", two_agegrps = two_agegrps,
+    two_agegrps_split_age = 65L, strata_ons = strata, strata_esp = strata)
+  dir
+}
+
+src <- mk_main_sources()
+FTLT_MED <- "ftlt_rate_50.0%"
+
+# 7a. Strata without agegrp: two_agegrps must change NOTHING. Summing over all
+#     bands is the same whether the bands are labelled 5-year or two-group, so
+#     every case-fatality file (level and both changes, ONS and ESP) must be
+#     identical to the banded run's.
+d_band <- run_main_ftlt(src, FALSE, list("year"))
+d_two  <- run_main_ftlt(src, TRUE,  list("year"))
+ftlt_files <- list.files(d_band, pattern = "^case fatality")
+expect_equal(length(ftlt_files), 6L,
+             info = "3 case-fatality tables x (ONS + ESP) for strata `year`")
+for (ff in ftlt_files) {
+  expect_equal(fread(file.path(d_two, ff)), fread(file.path(d_band, ff)),
+               tolerance = 0,
+               info = paste0("REGRESSION: two_agegrps leaves a non-age ",
+                             "case-fatality table unchanged: ", ff))
+}
+
+# 7b. Two-group strata: summed deaths / summed prevalence over the group's
+#     bands, computed by hand from the fixture (rows with population only, as
+#     the exporter filters on the joined `popsize`).
+by_hand <- merge(src$dis_mrtl[, !"popsize"], src$prvl,
+                 by = c("mc", "scenario", "year", "agegrp", "sex", "dimd"))[
+  popsize > 0]
+by_hand[, `:=`(year = year + 2000L,
+               grp = fifelse(match(agegrp, BANDS) <= 7L, "30-64", "65-99"))]
+by_hand <- by_hand[, .(chd = sum(chd_deaths) / sum(chd_prvl),
+                       stroke = sum(stroke_deaths) / sum(stroke_prvl),
+                       nonmodelled = sum(nonmodelled_deaths) / sum(popsize)),
+                   keyby = .(mc, year, grp)]
+by_hand <- melt(by_hand, id.vars = c("mc", "year", "grp"),
+                variable.name = "disease", variable.factor = FALSE)[
+  , .(med = median(value)), keyby = .(year, grp, disease)]
+by_hand[, disease := paste0(disease, "_ftlt")]
+setkey(by_hand, year, grp, disease)  # := on a key column drops it from the key
+
+d_age <- run_main_ftlt(src, TRUE, list(c("year", "agegrp")))
+got <- fread(file.path(d_age, "case fatality by year-agegrp (not standardised).csv"))
+expect_equal(sort(unique(got$agegrp)), c("30-64", "65-99"),
+             info = "the case-fatality table is reported in the two groups")
+got <- got[, .(year, grp = agegrp, disease, med = get(FTLT_MED))]
+setkey(got, year, grp, disease)
+expect_equal(got, by_hand, tolerance = 1e-12,
+             info = paste0("REGRESSION: two-group case fatality == summed ",
+                           "deaths / summed prevalence over the group's bands"))
+expect_true(all(got$med <= 1),
+            info = "a case-fatality rate cannot exceed 1")
+
+# 7c. Negative control: the old order (relabel both, THEN join) gives a
+#     different answer on this fixture, so 7a/7b can only pass on fixed code.
+old_dm <- copy(src$dis_mrtl); old_pv <- copy(src$prvl)
+collapse_two_agegrps(old_dm, 65L); collapse_two_agegrps(old_pv, 65L)
+setnames(old_pv, "popsize", "nonmodelled_prvl")
+CKutils::absorb_dt(old_dm, old_pv)
+old_dm <- old_dm[nonmodelled_prvl > 0]
+old_chd <- old_dm[, .(r = sum(chd_deaths) / sum(chd_prvl)), keyby = .(mc, year)]
+new_chd <- merge(src$dis_mrtl[, !"popsize"], src$prvl,
+                 by = c("mc", "scenario", "year", "agegrp", "sex", "dimd"))[
+  popsize > 0, .(r = sum(chd_deaths) / sum(chd_prvl)), keyby = .(mc, year)]
+expect_false(isTRUE(all.equal(old_chd$r, new_chd$r)),
+             info = "the relabel-then-join order is detectably wrong here")
+
+# 7d. The denominator must be unique on its join keys: a duplicated prvl row
+#     would make the join take the last match silently, so it is an error.
+expect_error(run_main_ftlt(mk_main_sources(dup_prvl = TRUE), FALSE, list("year")),
+             pattern = "not unique on its join keys",
+             info = "duplicate keys in the case-fatality denominator are refused")

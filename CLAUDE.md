@@ -248,6 +248,24 @@ fails in seconds rather than from inside a forked worker.
 Tests: `test_two_agegrps.R`; production verification:
 `auxil/verify_two_agegrps_on_real_output.R` (pins the 18 main-family files
 byte-identical to what the old code published).
+**Relabel AFTER any join, never before (case fatality, fixed 2026-12-09).**
+`collapse_two_agegrps()` only relabels, so afterwards a table has several rows
+per key. That is exact before a group-by, but a data.table join-update
+(`absorb_dt()`, `x[i, v := i.v, on =]`) then silently gives each row the LAST
+matching row's value. `export_main_tables()` relabelled both `dis_mrtl` and its
+`prvl` denominator before joining them (since at least c428b9b, 2026-01-31), so
+every `tables2agegrps/case fatality *.csv` divided each band's deaths by the
+prevalence of the last band of its group. On the Ethnicity run the published
+medians were off by a median factor of 0.5 (30-64) and 9 (65-99, some `Inf`;
+lung cancer 2.81 vs 0.144), and the ESP tables (no age split) by a median 1.4x
+(0.35-9.8x; `08_quantify_published_error.R`). `tables/` was unaffected. Now: join on bands, then relabel;
+the loaded `prvl` is checked unique on the join keys (`stop()` otherwise). The
+old fixtures had ONE band per group, so no duplicate keys arose and the bug was
+invisible. `test_two_agegrps.R` section 7 uses all 14 bands, and 7a/7b/7d fail
+on the pre-fix build. The other `two_agegrps` join sites (all-cause mortality by
+disease, CEA) aggregate on the strata BEFORE joining, so their keys are unique.
+With the fix, every non-`agegrp` table in `tables2agegrps/` is byte-identical to
+its `tables/` namesake. Work record: `claude_process/ethnicity_tables2agegrps/`.
 
 **Baseline-only runs: turn off `cea` and `equity` explicitly.** Every contrast
 (`cypp`/`cpp`/`dpp`/`net_qalys`/`net_costs`, all CEA tables, all equity indices)
