@@ -267,6 +267,59 @@ disease, CEA) aggregate on the strata BEFORE joining, so their keys are unique.
 With the fix, every non-`agegrp` table in `tables2agegrps/` is byte-identical to
 its `tables/` namesake. Work record: `claude_process/ethnicity_tables2agegrps/`.
 
+**Within-strata ESP standardisation (2026-12-10).** `wt_esp` (`run_sim`) is the
+ESP weight of the age group / number of simulants in the (year, agegrp, sex,
+dimd) cell, counting ALL simulants together. Summing it is a valid direct
+standardisation only for strata WITHIN year/agegrp/age/sex/dimd/qimd
+(`.esp_std_axes`). Within any other stratum (ethnicity, sha, ...) each cell
+contributed its ESP weight times the group's share of the cell, so each group
+was weighted by its own age structure. On the Ethnicity run, CMS >= 1.5
+prevalence came out Bangladeshi 23.3% vs White 27.6% in 2026 (correct: 35.5% vs
+26.0%), and the 2026->2040 change came out +6.8 pp vs +0.06 (correct: +0.4 vs
++1.0). Such `esp`/`mrtl_esp` entries are now REBUILT at table time from the
+`scaled_up` summaries (`restandardise_esp_within_strata()`, new
+`R/esp_within_strata.R`), per mc/scenario/year/stratum. Every non-strata,
+non-cell axis is pooled by actual population (dimd in year-ethnicity: NOT
+deprivation-adjusted). The cells are band x sex; the rebuilt rows have
+`popsize = W_band`, `value = W_band * count/N`. The family's unchanged
+sum/sum is then the ESP-weighted mean of the cell rates (for ftlt and acm, the
+ratio of two directly standardised rates, as before). It is built in the main
+family's ONS pass (reusing `tt_base`, ftlt variant after the prvl absorb) and
+BEFORE `two_agegrps`. The acm family has no `popsize`, so it is joined from
+prvl_scaled_up (uniqueness and no-NA checked). Within-axes entries still read
+the stored `*_esp` summaries and are byte-identical; the esp summary is not
+even read when there are none. File and column names are unchanged; the acm
+label for year-ethnicity still says `age-sex-dimd` (dimd is pooled, not
+equalised). A standardised COUNT (QALYs/costs/cpp) is per one ESP population of
+the modelled ages per stratum level (133,000 for 30-99), whereas the within-axes
+tables' counts scale with num_chunks x 10 deciles.
+**Sparse cells:** one fixed cell set per table. `esp_std_bands` (default
+`80L` = 5-year groups, 80-99 merged; also a vector of lower bounds, or a named
+list keyed by `esp_strata_label()` with `.default`; unknown keys error in the
+parent). An empty cell borrows the nearest non-empty band's rate (same
+mc/scenario/year/stratum/sex; ties -> younger, via two rolling joins).
+`esp_std_max_imputed` (default 0.01): a (year, stratum) is NA in EVERY mc and
+scenario if any mc/scenario has more empty weight than that, or an unimputable
+cell. It must be all-or-none: `fquantile_byid(na_rm = TRUE)` silently drops NA
+draws. Every 80+ cell is >= 3% of the weight, so by default nothing borrowed is
+published. The NA mask enters `tbl_smmrs_core(na_mask =)` on the per-mc values,
+AFTER ftlt's `setnafill(0)` and before change/contrast/cumsum/quantile. Under
+`two_agegrps` the mask is relabelled with the FULL map
+(`collapse_two_agegrps_esp()`: `collapse_two_agegrps()` derives labels from the
+groups present, so on a partial or empty mask it mislabels or errors). Each
+table writes `ESP standardisation diagnostics by <strata> (<family>).csv` (per
+mc/scenario/year/stratum: 5-year and band emptiness, n_imputed,
+n_unimputable, published). Measured scheme choice (Ethnicity run, cmsmm1.5):
+80+ moves year-ethnicity by <= 0.06 pp vs full 5-year bands; 10-year bands add
+~+0.3 pp of spurious 2026-40 change for the young groups.
+**Not correctable, parent warning:** `le_esp` (the le/hle summaries have no age
+axis) and `xps_esp` (xps5 is aggregated with `wt_esp` inside `run()`; within set
+year/sex/qimd) with such strata (`esp_unfixable_strata_warnings()`).
+`esp2013_weights()` is now the single ESP definition (`Simulation$new()` uses
+it). Tests: `test_esp_within_strata.R` (92; mutation proof
+`claude_process/ethnicity_esp_std/07_verify_tests_bite.R`). Work record,
+re-export and verification: `claude_process/ethnicity_esp_std/` (01-09).
+
 **Baseline-only runs: turn off `cea` and `equity` explicitly.** Every contrast
 (`cypp`/`cpp`/`dpp`/`net_qalys`/`net_costs`, all CEA tables, all equity indices)
 needs an intervention arm, so with only `sc0` in the summaries none of those files

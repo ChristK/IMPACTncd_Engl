@@ -263,33 +263,11 @@ Simulation <-
         # Create folders if don't exist
         private$create_output_folder_structure()
 
-        # European standardised population 2013 (esp) weights
-        tt <- data.table(
-          agegrp = agegrp_name(0, 99),
-          wt_esp = c(
-            1000,
-            4000,
-            5500,
-            5500,
-            5500,
-            6000,
-            6000,
-            6500,
-            7000,
-            7000,
-            7000,
-            7000,
-            6500,
-            6000,
-            5500,
-            5000,
-            4000,
-            2500,
-            1500,
-            800,
-            200
-          )
-        )
+        # European standardised population 2013 (esp) weights. Defined once in
+        # esp2013_weights() (esp_within_strata.R), which the within-strata ESP
+        # standardisation of export_tables() reads too, so the two cannot
+        # disagree.
+        tt <- esp2013_weights()
         esp <- CJ(
           agegrp = agegrp_name(0, 99),
           sex = c("men", "women"),
@@ -3904,6 +3882,23 @@ Simulation <-
         }
 
         # apply ESP weights
+        # LIMITATION (documented 2026-12-10, deliberately left as it is): each
+        # simulant gets the ESP 2013 weight of its age group divided by the
+        # number of simulants in its (year, agegrp, sex, dimd) cell, counting
+        # ALL simulants together. Summing `wt_esp` is therefore a valid direct
+        # standardisation only over strata WITHIN those axes (year, agegrp/age,
+        # sex, dimd and hence qimd). Summed within any other stratum -- e.g.
+        # ethnicity -- each cell contributes its ESP weight times that group's
+        # share of the cell, so each group is weighted by its own age structure
+        # and the result is close to the crude rate. export_tables() therefore
+        # standardises such tables within their own strata from the scaled_up
+        # summaries instead (esp_within_strata.R). Two consumers cannot be
+        # corrected that way and warn instead: the life-expectancy summaries
+        # (no age axis) and export_xps()'s xps5 dataset below, which is
+        # aggregated with `wt_esp` here, by every xps stratum including
+        # ethnicity. Note also that within the axes the deciles are equally
+        # weighted (each cell sums to the same ESP weight), so a table by year
+        # alone is age-sex-dimd standardised.
         to_agegrp(sp$pop, 5, 99)
         absorb_dt(sp$pop, private$esp_weights, exclude_col = "wt_esp")
         sp$pop[,
@@ -4287,6 +4282,10 @@ Simulation <-
             write_dataset(dataset = out_xps20, path = fnam, format = fileformat)
 
             # xps5 (ESP): same strata but without age groups (standardised by age)
+            # Valid only for sets within year/sex/qimd: a set that includes any
+            # other stratum (e.g. ethnicity) weights each group by its own age
+            # structure -- see the `wt_esp` LIMITATION note in run_sim(). It
+            # cannot be corrected at table time; export_tables() warns.
             xps5_strata <- setdiff(xps20_strata, "agegrp20")
             xps5_subsets <- unlist(
               lapply(seq_along(xps5_strata), function(k) {

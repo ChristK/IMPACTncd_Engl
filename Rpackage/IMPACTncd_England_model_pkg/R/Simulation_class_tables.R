@@ -1099,8 +1099,11 @@ build_equity_plans <- function(strata) {
 #'     \item{`ons`}{main tables (prevalence, incidence, mortality, case
 #'       fatality, QALYs, costs, population), non-standardised. Also reused
 #'       verbatim by the cost-effectiveness tables.}
-#'     \item{`esp`}{the same main tables, ESP-standardised.}
-#'     \item{`mrtl_ons`, `mrtl_esp`}{all-cause mortality by disease.}
+#'     \item{`esp`}{the same main tables, ESP-standardised. An entry with a
+#'       stratum other than year, age, sex and deprivation (e.g. `ethnicity`)
+#'       is standardised within its own strata; see `esp_std_bands`.}
+#'     \item{`mrtl_ons`, `mrtl_esp`}{all-cause mortality by disease (`mrtl_esp`
+#'       entries as for `esp`).}
 #'     \item{`disease_char`}{disease characteristics (duration, mean ages,
 #'       CMS). This summary carries no age axis in any mode.}
 #'     \item{`xps_ons`, `xps_esp`}{exposure tables. These use `agegrp20`
@@ -1460,6 +1463,79 @@ build_equity_plans <- function(strata) {
 #'   `two_agegrps` and the discount levels do not apply: the summaries carry no
 #'   age axis in either mode, and an age at death is not a flow with a present
 #'   value.
+#'
+#'   The ESP-standardised life-expectancy tables (`le_esp`) are only valid for
+#'   strata within year, sex and deprivation: see `esp_std_bands` for why, and
+#'   for the warning raised otherwise.
+#' @param esp_std_bands Standardisation age bands for the ESP-standardised
+#'   tables (`strata$esp`, `strata$mrtl_esp`) whose strata include a variable
+#'   other than `year`, `agegrp`/`age`, `sex`, `dimd` and `qimd` -- for example
+#'   `ethnicity`. Default `80L`: the design's 5-year age groups, with every
+#'   group from 80 upwards merged into one band (80-99).
+#'
+#'   **Why such tables need it.** `wt_esp` gives each simulant the ESP 2013
+#'   weight of its age group divided by the number of simulants in its
+#'   (year, age group, sex, `dimd`) cell, counting all simulants together. A
+#'   table stratified by anything else, such as ethnicity, would therefore
+#'   weight each group by its own age structure relative to the whole
+#'   population -- which changes over time -- and come out close to the crude
+#'   rate. Those tables are instead standardised **within their own strata**
+#'   from the `scaled_up` summaries, separately for every iteration, scenario,
+#'   year and stratum level: every axis that is not a stratum (e.g. `dimd` in a
+#'   `year-ethnicity` table) is pooled by actual population, so the comparison
+#'   is not adjusted for deprivation; every age band x sex cell carries its
+#'   ESP 2013 weight; and the value is the ESP-weighted mean of the cell rates
+#'   (for case fatality and all-cause mortality given disease, the ratio of the
+#'   two directly standardised rates, as in the other ESP tables). This happens
+#'   per iteration, before the change-from-baseline step and the quantiles, and
+#'   on the 5-year groups whatever `two_agegrps` is. A standardised *count*
+#'   (QALYs, costs, cases prevented) refers to one ESP 2013 population of the
+#'   modelled ages and sexes per stratum level. File and column names are
+#'   unchanged. Tables whose strata lie within year, age, sex and deprivation
+#'   keep using the stored `*_esp` summaries and are unaffected.
+#'
+#'   **Sparse cells.** Every stratum level uses the same cells in every year
+#'   and iteration, so no ESP weight is ever dropped. An empty cell takes the
+#'   rate of the nearest non-empty band in the same iteration, scenario, year,
+#'   stratum and sex (ties go to the younger band). Merging the oldest groups
+#'   (the default) makes empty cells rare: on the 2026-12 Ethnicity run, with
+#'   5-year groups up to 95-99 the 95-99 cell was empty for Bangladeshi adults
+#'   in 1.5% of iterations x years, and with 80+ no `year-ethnicity` cell was
+#'   ever empty, while the year-ethnicity-`dimd` cells remained sparse for the
+#'   smallest groups. Collapsing to 10-year bands empties fewer cells but
+#'   reintroduces about +0.3 percentage points of spurious 2026-2040 change in
+#'   the younger groups' multimorbidity prevalence, which is why it is not the
+#'   default.
+#'
+#'   Give one of:
+#'   * a single age `A`: 5-year groups below `A`, one band from `A` upwards
+#'     (an age above the oldest group, e.g. `100L`, merges nothing);
+#'   * a strictly increasing vector of band lower bounds, e.g.
+#'     `c(30, 40, 50, 60, 70, 80)` for 10-year bands with 80+;
+#'   * a named list of either, keyed by the table's strata joined by `-` as
+#'     written in `strata` (e.g. `"year-ethnicity-dimd"`), with an optional
+#'     `.default` for the rest. An unknown key is an error.
+#'
+#'   Each table writes `ESP standardisation diagnostics by <strata>
+#'   (<family>).csv` next to it: per iteration, scenario, year and stratum
+#'   level, the number and ESP-weight share of empty 5-year cells
+#'   (`n_empty_5y`, `share_empty_5y`), of empty cells under the bands used
+#'   (`n_empty`, `share_empty`), how many were filled from a neighbouring band
+#'   (`n_imputed`) or could not be (`n_unimputable`), and whether the stratum
+#'   and year were published (`published`).
+#'
+#'   The life-expectancy (`le_esp`) and exposure (`xps_esp`) tables cannot be
+#'   corrected this way -- the former's summaries have no age axis, the latter
+#'   are aggregated with `wt_esp` during `$run()` -- so an entry there with such
+#'   a stratum raises a warning and the table is written as before.
+#' @param esp_std_max_imputed Numeric share in `[0, 1)`, default `0.01`. In a
+#'   within-strata ESP table, a stratum level is written as `NA` for a year --
+#'   in every iteration and scenario together, so no quantile is taken over a
+#'   subset of draws -- when, in any iteration or scenario, more than this share
+#'   of its ESP weight sits in empty cells, or an empty cell has no non-empty
+#'   band to borrow from. With the default 80+ bands every cell carries at
+#'   least 3% of the weight, so by default no value resting on a borrowed rate
+#'   is published; with finer bands the small oldest groups can be filled in.
 #' @details When `logs: yes` in the design YAML, console output from this
 #'   method (including `foreach`'s `.verbose` bookkeeping) is appended to
 #'   `<output_dir>/logs/console.txt` and restored on exit. See
@@ -1481,7 +1557,9 @@ Simulation$set("public", "export_tables", function(
     custom_costs_in_healthcare = NULL,
     equity = TRUE,
     equity_ridit_reference = c("comparator", "scenario"),
-    life_expectancy = TRUE
+    life_expectancy = TRUE,
+    esp_std_bands = 80L,
+    esp_std_max_imputed = 0.01
 ) {
   # Console output -> logs/console.txt while this phase runs (no-op unless
   # sim_prm$logs). See private$start_console_log() for the rationale.
@@ -1559,6 +1637,37 @@ Simulation$set("public", "export_tables", function(
   # here in seconds rather than from inside a forked worker minutes in.
   private$check_strata_columns(strata_cfg)
 
+  # Within-strata ESP standardisation (esp_within_strata.R): the band scheme
+  # and the NA threshold are checked HERE, in the parent, for the same reason.
+  validate_esp_std_bands(esp_std_bands)
+  validate_esp_std_max_imputed(esp_std_max_imputed)
+  check_esp_std_bands_against_design(esp_std_bands,
+                                     self$design$sim_prm$ageL,
+                                     self$design$sim_prm$ageH)
+  if (is.list(esp_std_bands)) {
+    # A per-table key that matches no table would silently leave that table on
+    # `.default` -- the same class of surprise as an unknown `strata` name.
+    labs <- unique(vapply(
+      c(split_esp_strata(strata_cfg$esp)$beyond,
+        split_esp_strata(strata_cfg$mrtl_esp)$beyond),
+      esp_strata_label, character(1)))
+    unknown <- setdiff(names(esp_std_bands), c(".default", labs))
+    if (length(unknown)) {
+      stop("`esp_std_bands` names ", paste(sQuote(unknown), collapse = ", "),
+           " match no ESP table standardised within its strata. Those tables ",
+           "are: ", if (length(labs)) paste(sQuote(labs), collapse = ", ") else
+             "(none -- every ESP table lies within year/agegrp/sex/dimd/qimd)",
+           "; use `.default` for all of them.", call. = FALSE)
+    }
+  }
+  # The two ESP families the summaries cannot correct are written as before,
+  # but say so -- in the parent, so it lands at the top of the console log.
+  for (m in esp_unfixable_strata_warnings(list(
+    le_esp = if (life_expectancy) strata_cfg$le_esp,
+    xps_esp = strata_cfg$xps_esp))) {
+    warning(m, call. = FALSE, immediate. = TRUE)
+  }
+
   tables_subdir <- if (two_agegrps) "tables2agegrps" else "tables"
   tables_dir <- private$output_dir(tables_subdir)
   private$create_new_folder(tables_dir)
@@ -1605,7 +1714,9 @@ Simulation$set("public", "export_tables", function(
       discount_levels = discount_levels,
       discount_from_year = discount_from_year,
       strata_ons = strata_cfg$ons,
-      strata_esp = strata_cfg$esp
+      strata_esp = strata_cfg$esp,
+      esp_std_bands = esp_std_bands,
+      esp_std_max_imputed = esp_std_max_imputed
     ),
     list(
       id = 2L,
@@ -1616,7 +1727,9 @@ Simulation$set("public", "export_tables", function(
       two_agegrps = two_agegrps,
       two_agegrps_split_age = two_agegrps_split_age,
       strata_ons = strata_cfg$mrtl_ons,
-      strata_esp = strata_cfg$mrtl_esp
+      strata_esp = strata_cfg$mrtl_esp,
+      esp_std_bands = esp_std_bands,
+      esp_std_max_imputed = esp_std_max_imputed
     ),
     list(
       id = 3L,
@@ -1788,7 +1901,9 @@ Simulation$set("private", "export_tables_hlpr", function(task, implicit_parallel
       discount_levels = task$discount_levels,
       discount_from_year = task$discount_from_year,
       strata_ons = task$strata_ons,
-      strata_esp = task$strata_esp
+      strata_esp = task$strata_esp,
+      esp_std_bands = task$esp_std_bands,
+      esp_std_max_imputed = task$esp_std_max_imputed
     ),
     "all_cause_mrtl" = private$export_all_cause_mrtl_tables(
       prbl = task$prbl,
@@ -1797,7 +1912,9 @@ Simulation$set("private", "export_tables_hlpr", function(task, implicit_parallel
       two_agegrps = task$two_agegrps,
       two_agegrps_split_age = task$two_agegrps_split_age,
       strata_ons = task$strata_ons,
-      strata_esp = task$strata_esp
+      strata_esp = task$strata_esp,
+      esp_std_bands = task$esp_std_bands,
+      esp_std_max_imputed = task$esp_std_max_imputed
     ),
     "disease_char" = private$export_disease_characteristics_tables(
       prbl = task$prbl,
@@ -2393,7 +2510,8 @@ Simulation$set("private", "tbl_smmrs_core", function(
     tables_dir,            # output directory
     two_agegrps = FALSE,
     discount_levels = NULL, # one row per level (build_discount_levels)
-    discount_from_year = NULL # first year at which discounting bites
+    discount_from_year = NULL, # first year at which discounting bites
+    na_mask = NULL         # (strata) rows to write as NA; see .apply_na_mask()
 ) {
   # The money/QALY tables (qalys, net_qalys, costs, net_costs) report EVERY
   # discount level in `discount_levels` side by side, tagged in a `discount`
@@ -2483,11 +2601,19 @@ Simulation$set("private", "tbl_smmrs_core", function(
   # Add mc and scenario to strata
   strata <- lapply(strata, function(x) c("mc", "scenario", x))
 
+  # `na_mask` lists the (year, stratum) combinations a within-strata ESP
+  # standardisation could not support (restandardise_esp_within_strata()). It
+  # is applied to the PER-ITERATION values, straight after they are formed and
+  # before any change-from-baseline, contrast, cumulative sum or quantile, so
+  # every derived figure inherits the NA and no quantile is taken over a subset
+  # of draws. NULL (every other caller) is a no-op.
+
   # Process each strata combination
   lapply(strata, function(x) {
     if (grepl("^qalys$", what)) {
       # QALYs processing (EQ5D5L only - HUI3 not implemented)
       d <- tt[, .("EQ5D5L" = sum(EQ5D5L)), keyby = eval(x)]
+      .apply_na_mask(d, na_mask, setdiff(names(d), x))
       d <- melt(d, id.vars = x, variable.name = "scale", value.name = "QALYs")
       # One block of rows per discount level, tagged in a `discount` column.
       # Discounting the annual flows before cumsum() makes the cumulative
@@ -2512,6 +2638,7 @@ Simulation$set("private", "tbl_smmrs_core", function(
     } else if (grepl("^net_qalys$", what)) {
       # Net QALYs (intervention - baseline, EQ5D5L only - HUI3 not implemented)
       d <- tt[, .("EQ5D5L" = sum(EQ5D5L)), keyby = eval(x)]
+      .apply_na_mask(d, na_mask, setdiff(names(d), x))
       d <- melt(d, id.vars = x, variable.name = "scale", value.name = "QALYs")
       p <- split_cmp(d, x, "scale")
       d <- p$d[p$cmp, on = p$on, net_QALYs := QALYs - i.QALYs]
@@ -2539,6 +2666,7 @@ Simulation$set("private", "tbl_smmrs_core", function(
     } else if (grepl("^costs$", what)) {
       # Costs processing
       d <- tt[, lapply(.SD, sum), .SDcols = patterns("_cost$|_costs$|^economic_output$"), keyby = eval(x)]
+      .apply_na_mask(d, na_mask, setdiff(names(d), x))
       d <- melt(d, id.vars = x, variable.name = "costs_type", value.name = "costs")
       d <- expand_discount_levels(d, "costs", discount_levels,
                                   discount_from_year, "cost")
@@ -2557,6 +2685,7 @@ Simulation$set("private", "tbl_smmrs_core", function(
     } else if (grepl("^net_costs$", what)) {
       # Net costs (intervention - baseline)
       d <- tt[, lapply(.SD, sum), .SDcols = patterns("_cost$|_costs$|^economic_output$"), keyby = eval(x)]
+      .apply_na_mask(d, na_mask, setdiff(names(d), x))
       d <- melt(d, id.vars = x, variable.name = "costs_type", value.name = "value")
       p <- split_cmp(d, x, "costs_type")
       d <- p$d[p$cmp, on = p$on, net_costs := value - i.value]
@@ -2584,6 +2713,7 @@ Simulation$set("private", "tbl_smmrs_core", function(
       contd_cols <- grep("_contd$", names(tt), value = TRUE)
       d <- tt[, lapply(.SD, function(v) weighted.mean(v, popsize, na.rm = TRUE)),
               .SDcols = contd_cols, keyby = eval(x)]
+      .apply_na_mask(d, na_mask, setdiff(names(d), x))
       d <- melt(d, id.vars = x)
 
       if (grepl("_change_relative$", what)) {
@@ -2631,6 +2761,9 @@ Simulation$set("private", "tbl_smmrs_core", function(
         # Calculate rates (divide by popsize)
         d <- d[, lapply(.SD, function(y) y / popsize), keyby = x]
       }
+      # AFTER the ftlt setnafill() above, which would otherwise turn the NA
+      # back into a published 0.
+      .apply_na_mask(d, na_mask, setdiff(names(d), x))
 
       d <- melt(d, id.vars = x)
 
@@ -2759,7 +2892,9 @@ Simulation$set("private", "export_main_tables", function(
     discount_levels = NULL,
     discount_from_year = NULL,
     strata_ons = NULL,
-    strata_esp = NULL
+    strata_esp = NULL,
+    esp_std_bands = NULL,        # NULL -> .esp_std_defaults (esp_within_strata.R)
+    esp_std_max_imputed = NULL
 ) {
   if (self$design$sim_prm$logs) {
     message("Generating main summary tables...")
@@ -2796,6 +2931,25 @@ Simulation$set("private", "export_main_tables", function(
     contd = c("contd", "contd_change_relative", "contd_change_absolute")
   )
 
+  # ESP strata whose axes lie within those `wt_esp` is normalised on keep the
+  # stored `*_esp` summaries (the `esp` pass below, unchanged). The others --
+  # e.g. by ethnicity -- are standardised WITHIN their own strata, rebuilt from
+  # the scaled_up summary during the `ons` pass (see esp_within_strata.R).
+  esp_split <- split_esp_strata(strata_esp)
+  esp_diag_written <- character(0)
+
+  # The comparison-metric guard of the loop below, as a predicate and without
+  # its warnings (those are already raised once per population there).
+  comparison_buildable <- function(what, tt_base) {
+    if (!what %in% c("cypp", "cpp", "dpp", "net_qalys", "net_costs")) return(TRUE)
+    avail <- unique(tt_base$scenario)
+    if (.comparator_is_map(comparator_scenario)) {
+      length(.resolve_comparators(comparator_scenario, avail)) > 0L
+    } else {
+      length(setdiff(avail, comparator_scenario)) > 0L
+    }
+  }
+
   # Process each source dataset group
   for (source_name in names(source_to_metrics)) {
     metrics_for_source <- source_to_metrics[[source_name]]
@@ -2803,6 +2957,9 @@ Simulation$set("private", "export_main_tables", function(
     # Process both populations for this source
     for (pop_name in c("ons", "esp")) {
       pop_key <- str1[[pop_name]]
+      # Every ESP stratum beyond the wt_esp axes is built in the ons pass, so
+      # the stored esp summary is needed only for the ones within them.
+      if (pop_name == "esp" && !length(esp_split$within)) next
 
       # Load dataset once for this source/population combination
       tt_base <- private$read_summary_dataset(source_name, pop_key)
@@ -2850,7 +3007,7 @@ Simulation$set("private", "export_main_tables", function(
         if (pop_name == "ons") {
           strata <- strata_ons
         } else {
-          strata <- strata_esp
+          strata <- esp_split$within
         }
 
         if (self$design$sim_prm$logs) {
@@ -2962,6 +3119,78 @@ Simulation$set("private", "export_main_tables", function(
         rm(tt)
       }
 
+      # ---- ESP tables with strata beyond the wt_esp axes ------------------
+      # Rebuilt from the scaled_up summary loaded for this ons pass: per
+      # iteration, scenario, year and stratum, every age band x sex cell
+      # carries its ESP 2013 weight and the value is the ESP-weighted mean of
+      # the cell rates (restandardise_esp_within_strata()). The rebuild runs on
+      # the 5-year bands, i.e. BEFORE the two_agegrps relabel, and the ftlt
+      # variant after its prevalence denominator is joined -- the same order
+      # as the ons tables above.
+      if (pop_name == "ons" && length(esp_split$beyond)) {
+        extra_keys <- self$design$sim_prm$strata_for_output
+        for (s in esp_split$beyond) {
+          lab <- esp_strata_label(s)
+          restd <- list()
+          for (what in metrics_for_source) {
+            if (what == "pop" || grepl("_age", what)) next
+            if (!comparison_buildable(what, tt_base)) next
+            variant <- if (grepl("^ftlt", what)) "ftlt" else "plain"
+            if (is.null(restd[[variant]])) {
+              src <- tt_base   # not modified by the rebuild
+              if (variant == "ftlt" && !is.null(prvl_for_ftlt)) {
+                src <- copy(tt_base)
+                t1 <- copy(prvl_for_ftlt)
+                setnames(t1, "popsize", "nonmodelled_prvl")
+                absorb_dt(src, t1)
+                src <- src[nonmodelled_prvl > 0]
+                rm(t1)
+              }
+              r <- restandardise_esp_within_strata(
+                src, s, .esp_value_cols(src, extra_keys),
+                type = if (source_name == "contd") "mean" else "sum",
+                bands = esp_std_bands_for(esp_std_bands, lab),
+                max_imputed = esp_std_max_imputed %||% .esp_std_defaults$max_imputed
+              )
+              rm(src)
+              if (two_agegrps) r <- collapse_two_agegrps_esp(r, two_agegrps_split_age)
+              # The population is the same in every source, so one
+              # diagnostics file per stratification, from the first source.
+              if (!lab %chin% esp_diag_written) {
+                fwrite(r$diagnostics, file.path(
+                  tables_dir, esp_std_diagnostics_filename(lab, "main tables")))
+                esp_diag_written <- c(esp_diag_written, lab)
+              }
+              if (self$design$sim_prm$logs) {
+                message("  esp within ", lab, " (", source_name, ", ", variant,
+                        "; bands ", r$bands, "): ", nrow(r$na_mask),
+                        " (year, stratum) combination(s) written as NA")
+              }
+              restd[[variant]] <- r
+            }
+            if (self$design$sim_prm$logs) {
+              message(paste0("  ", what, "-esp (within ", lab, ")"))
+            }
+            private$tbl_smmrs_core(
+              tt = restd[[variant]]$dt,
+              what = what,
+              population = "esp",
+              strata = list(s),
+              prbl = prbl,
+              baseline_year = baseline_year,
+              comparator_scenario = comparator_scenario,
+              comparison_starting_year = baseline_year,
+              tables_dir = tables_dir,
+              two_agegrps = two_agegrps,
+              discount_levels = discount_levels,
+              discount_from_year = discount_from_year,
+              na_mask = restd[[variant]]$na_mask
+            )
+          }
+          rm(restd)
+        }
+      }
+
       # Cleanup after processing this source/population
       rm(tt_base)
       if (!is.null(prvl_for_ftlt)) rm(prvl_for_ftlt)
@@ -2985,7 +3214,9 @@ Simulation$set("private", "export_all_cause_mrtl_tables", function(
     two_agegrps = FALSE,
     two_agegrps_split_age = 65L,
     strata_ons = NULL,
-    strata_esp = NULL
+    strata_esp = NULL,
+    esp_std_bands = NULL,        # NULL -> .esp_std_defaults (esp_within_strata.R)
+    esp_std_max_imputed = NULL
 ) {
   if (self$design$sim_prm$logs) {
     message("Generating all-cause mortality by disease tables...")
@@ -3013,10 +3244,20 @@ Simulation$set("private", "export_all_cause_mrtl_tables", function(
     })
   }
 
-  # Load datasets once (avoid duplicate reads)
+  # ESP strata within the wt_esp axes use the stored esp summary; the others
+  # (e.g. by ethnicity) are standardised within their own strata, rebuilt from
+  # the scaled_up summaries below (see esp_within_strata.R).
+  esp_split <- split_esp_strata(strata_esp)
+
+  # Load datasets once (avoid duplicate reads). The esp summary is read only
+  # when some ESP stratum still needs it.
   tt_scaled <- private$read_summary_dataset("all_cause_mrtl_by_dis", "scaled_up")
   pp_scaled <- private$read_summary_dataset("prvl", "scaled_up")
-  tt_esp <- private$read_summary_dataset("all_cause_mrtl_by_dis", "esp")
+  tt_esp <- if (length(esp_split$within)) {
+    private$read_summary_dataset("all_cause_mrtl_by_dis", "esp")
+  } else {
+    NULL
+  }
 
   # Convert year from short format (19) to full format (2019)
   if (!is.null(tt_scaled)) tt_scaled[, year := year + 2000L]
@@ -3034,6 +3275,58 @@ Simulation$set("private", "export_all_cause_mrtl_tables", function(
   add_agegrp_from_age(tt_scaled)
   add_agegrp_from_age(pp_scaled)
   add_agegrp_from_age(tt_esp)
+
+  # ---- Within-strata ESP standardisation (strata beyond the wt_esp axes) ----
+  # Rebuilt HERE, on the 5-year bands, i.e. before the two_agegrps relabel
+  # below. This summary carries no population column, so each cell's
+  # population is joined from the prvl summary, which has exactly the same
+  # cells (both are grouped on the same strata over the same lifecourse rows).
+  # The rebuilt tables are written at the end, after the scaled_up summaries
+  # have been released.
+  restd_esp <- list()
+  if (length(esp_split$beyond) && !is.null(tt_scaled)) {
+    if (is.null(pp_scaled)) {
+      warning("all-cause mortality given disease: the prvl summary is missing, ",
+              "so the ESP table(s) by ",
+              paste(vapply(esp_split$beyond, esp_strata_label, character(1)),
+                    collapse = ", "),
+              " cannot be standardised within their strata and are skipped.",
+              call. = FALSE)
+    } else {
+      jk <- setdiff(intersect(names(tt_scaled), names(pp_scaled)), "popsize")
+      if (anyDuplicated(pp_scaled, by = jk) > 0L) {
+        stop("all-cause mortality given disease: the prvl summary is not ",
+             "unique on its join keys (", paste(jk, collapse = ", "), "), so ",
+             "the population of each cell would be mis-assigned.", call. = FALSE)
+      }
+      tt_scaled[pp_scaled, on = jk, popsize := i.popsize]
+      if (anyNA(tt_scaled$popsize)) {
+        stop("all-cause mortality given disease: ",
+             sum(is.na(tt_scaled$popsize)), " cell(s) have no population in ",
+             "the prvl summary; the two summaries do not match.", call. = FALSE)
+      }
+      vcols <- grep("^deaths_|^cases_", names(tt_scaled), value = TRUE)
+      for (s in esp_split$beyond) {
+        lab <- esp_strata_label(s)
+        r <- restandardise_esp_within_strata(
+          tt_scaled, s, vcols, type = "sum",
+          bands = esp_std_bands_for(esp_std_bands, lab),
+          max_imputed = esp_std_max_imputed %||% .esp_std_defaults$max_imputed
+        )
+        fwrite(r$diagnostics, file.path(tables_dir, esp_std_diagnostics_filename(
+          gsub("agegrp", "agegroup", lab), "all-cause mortality given disease")))
+        if (self$design$sim_prm$logs) {
+          message("  all-cause mortality given disease, esp within ", lab,
+                  " (bands ", r$bands, "): ", nrow(r$na_mask),
+                  " (year, stratum) combination(s) written as NA")
+        }
+        r$strata <- s
+        restd_esp[[lab]] <- r
+      }
+      tt_scaled[, popsize := NULL]
+    }
+  }
+
   # Match export_main_tables(): under two_agegrps, `agegrp` means the coarse
   # split. `pp_scaled` is the population denominator and is joined to
   # `tt_scaled` on the strata, so it MUST be collapsed on the same split.
@@ -3041,6 +3334,10 @@ Simulation$set("private", "export_all_cause_mrtl_tables", function(
     collapse_two_agegrps(tt_scaled, two_agegrps_split_age)
     collapse_two_agegrps(pp_scaled, two_agegrps_split_age)
     collapse_two_agegrps(tt_esp, two_agegrps_split_age)
+    for (lab in names(restd_esp)) {
+      restd_esp[[lab]] <- collapse_two_agegrps_esp(restd_esp[[lab]],
+                                                   two_agegrps_split_age)
+    }
   }
 
   # ---- Non-standardised with disease denominator ----
@@ -3101,32 +3398,50 @@ Simulation$set("private", "export_all_cause_mrtl_tables", function(
   gc(verbose = FALSE)
 
   # ---- Standardised (ESP) ----
-  if (!is.null(tt_esp)) {
-    strata_configs <- make_strata_configs(strata_esp, standardised = TRUE)
-
-    for (cfg in strata_configs) {
-      outstrata <- cfg$strata
-      d <- tt_esp[, lapply(.SD, sum), .SDcols = patterns("^deaths_|^cases_"), keyby = eval(outstrata)]
-      .promote_integer_measures(d, outstrata)
-      d <- melt(d, id.vars = outstrata)
-      cases <- d[grep("^cases_", variable)][, variable := gsub("^cases_", "", variable)]
-      d <- d[grep("^deaths_", variable)][, variable := gsub("^deaths_", "", variable)]
-      d[cases, on = c(outstrata, "variable"), value := value / i.value]
-      rm(cases)  # Cleanup intermediate
-      setkey(d, "variable")
-      d <- d[, safe_fquantile_byid(value, prbl, id = as.character(variable)),
-             keyby = eval(setdiff(outstrata, "mc"))]
-      setnames(d, c(setdiff(outstrata, "mc"), "disease",
-                    scales::percent(prbl, prefix = "all_cause_mrtl_by_disease_rate_")))
-      setkeyv(d, setdiff(outstrata, "mc"))
-      fwrite(d, file.path(tables_dir,
-                          paste0("all-cause mortality given disease-", cfg$suffix,
-                                 " (", cfg$std, " standardised).csv")))
-      rm(d)
-    }
+  # One writer for both kinds of ESP table: `tt` is the stored esp summary
+  # (strata within the wt_esp axes) or a within-strata rebuild, in which case
+  # `na_mask` NAs the (year, stratum) combinations it could not support --
+  # per iteration, before the quantiles.
+  write_esp <- function(tt, cfg, na_mask = NULL) {
+    outstrata <- cfg$strata
+    d <- tt[, lapply(.SD, sum), .SDcols = patterns("^deaths_|^cases_"), keyby = eval(outstrata)]
+    .promote_integer_measures(d, outstrata)
+    d <- melt(d, id.vars = outstrata)
+    cases <- d[grep("^cases_", variable)][, variable := gsub("^cases_", "", variable)]
+    d <- d[grep("^deaths_", variable)][, variable := gsub("^deaths_", "", variable)]
+    d[cases, on = c(outstrata, "variable"), value := value / i.value]
+    rm(cases)  # Cleanup intermediate
+    .apply_na_mask(d, na_mask, "value")
+    setkey(d, "variable")
+    d <- d[, safe_fquantile_byid(value, prbl, id = as.character(variable)),
+           keyby = eval(setdiff(outstrata, "mc"))]
+    setnames(d, c(setdiff(outstrata, "mc"), "disease",
+                  scales::percent(prbl, prefix = "all_cause_mrtl_by_disease_rate_")))
+    setkeyv(d, setdiff(outstrata, "mc"))
+    fwrite(d, file.path(tables_dir,
+                        paste0("all-cause mortality given disease-", cfg$suffix,
+                               " (", cfg$std, " standardised).csv")))
+    invisible(NULL)
   }
 
+  if (!is.null(tt_esp)) {
+    strata_configs <- make_strata_configs(esp_split$within, standardised = TRUE)
+    for (cfg in strata_configs) write_esp(tt_esp, cfg)
+  }
   rm(tt_esp)
+
+  # NOTE the file names keep the label make_strata_configs() has always given
+  # them, which for these tables names `dimd` among the standardised axes
+  # (e.g. "year-ethnicity (age-sex-dimd standardised)"). Within-strata
+  # standardisation pools dimd by actual population instead -- the table is
+  # age-sex standardised -- but the name is kept so downstream readers do not
+  # break. See vignette("understanding_model_outputs"), Standardisations.
+  for (lab in names(restd_esp)) {
+    r <- restd_esp[[lab]]
+    cfg <- make_strata_configs(list(r$strata), standardised = TRUE)[[1L]]
+    write_esp(r$dt, cfg, r$na_mask)
+  }
+  rm(restd_esp)
   invisible(NULL)
 })
 

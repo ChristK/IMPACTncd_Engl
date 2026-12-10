@@ -623,7 +623,9 @@ silently falling back to a narrower one.
   custom_costs_in_healthcare = NULL,
   equity = TRUE,
   equity_ridit_reference = c("comparator", "scenario"),
-  life_expectancy = TRUE
+  life_expectancy = TRUE,
+  esp_std_bands = 80L,
+  esp_std_max_imputed = 0.01
 )}
     \if{html}{\out{</div>}}
   }
@@ -723,8 +725,11 @@ The recognised names, and the table family each drives:
 \item{\code{ons}}{main tables (prevalence, incidence, mortality, case
 fatality, QALYs, costs, population), non-standardised. Also reused
 verbatim by the cost-effectiveness tables.}
-\item{\code{esp}}{the same main tables, ESP-standardised.}
-\item{\code{mrtl_ons}, \code{mrtl_esp}}{all-cause mortality by disease.}
+\item{\code{esp}}{the same main tables, ESP-standardised. An entry with a
+stratum other than year, age, sex and deprivation (e.g. \code{ethnicity})
+is standardised within its own strata; see \code{esp_std_bands}.}
+\item{\code{mrtl_ons}, \code{mrtl_esp}}{all-cause mortality by disease (\code{mrtl_esp}
+entries as for \code{esp}).}
 \item{\code{disease_char}}{disease characteristics (duration, mean ages,
 CMS). This summary carries no age axis in any mode.}
 \item{\code{xps_ons}, \code{xps_esp}}{exposure tables. These use \code{agegrp20}
@@ -1085,7 +1090,81 @@ weighted event count behind it, so a thin stratum is recognisable.
 
 \code{two_agegrps} and the discount levels do not apply: the summaries carry no
 age axis in either mode, and an age at death is not a flow with a present
-value.}
+value.
+
+The ESP-standardised life-expectancy tables (\code{le_esp}) are only valid for
+strata within year, sex and deprivation: see \code{esp_std_bands} for why, and
+for the warning raised otherwise.}
+      \item{\code{esp_std_bands}}{Standardisation age bands for the ESP-standardised
+tables (\code{strata$esp}, \code{strata$mrtl_esp}) whose strata include a variable
+other than \code{year}, \code{agegrp}/\code{age}, \code{sex}, \code{dimd} and \code{qimd} -- for example
+\code{ethnicity}. Default \code{80L}: the design's 5-year age groups, with every
+group from 80 upwards merged into one band (80-99).
+
+\strong{Why such tables need it.} \code{wt_esp} gives each simulant the ESP 2013
+weight of its age group divided by the number of simulants in its
+(year, age group, sex, \code{dimd}) cell, counting all simulants together. A
+table stratified by anything else, such as ethnicity, would therefore
+weight each group by its own age structure relative to the whole
+population -- which changes over time -- and come out close to the crude
+rate. Those tables are instead standardised \strong{within their own strata}
+from the \code{scaled_up} summaries, separately for every iteration, scenario,
+year and stratum level: every axis that is not a stratum (e.g. \code{dimd} in a
+\code{year-ethnicity} table) is pooled by actual population, so the comparison
+is not adjusted for deprivation; every age band x sex cell carries its
+ESP 2013 weight; and the value is the ESP-weighted mean of the cell rates
+(for case fatality and all-cause mortality given disease, the ratio of the
+two directly standardised rates, as in the other ESP tables). This happens
+per iteration, before the change-from-baseline step and the quantiles, and
+on the 5-year groups whatever \code{two_agegrps} is. A standardised \emph{count}
+(QALYs, costs, cases prevented) refers to one ESP 2013 population of the
+modelled ages and sexes per stratum level. File and column names are
+unchanged. Tables whose strata lie within year, age, sex and deprivation
+keep using the stored \verb{*_esp} summaries and are unaffected.
+
+\strong{Sparse cells.} Every stratum level uses the same cells in every year
+and iteration, so no ESP weight is ever dropped. An empty cell takes the
+rate of the nearest non-empty band in the same iteration, scenario, year,
+stratum and sex (ties go to the younger band). Merging the oldest groups
+(the default) makes empty cells rare: on the 2026-12 Ethnicity run, with
+5-year groups up to 95-99 the 95-99 cell was empty for Bangladeshi adults
+in 1.5\% of iterations x years, and with 80+ no \code{year-ethnicity} cell was
+ever empty, while the year-ethnicity-\code{dimd} cells remained sparse for the
+smallest groups. Collapsing to 10-year bands empties fewer cells but
+reintroduces about +0.3 percentage points of spurious 2026-2040 change in
+the younger groups' multimorbidity prevalence, which is why it is not the
+default.
+
+Give one of:
+\itemize{
+\item a single age \code{A}: 5-year groups below \code{A}, one band from \code{A} upwards
+(an age above the oldest group, e.g. \code{100L}, merges nothing);
+\item a strictly increasing vector of band lower bounds, e.g.
+\code{c(30, 40, 50, 60, 70, 80)} for 10-year bands with 80+;
+\item a named list of either, keyed by the table's strata joined by \code{-} as
+written in \code{strata} (e.g. \code{"year-ethnicity-dimd"}), with an optional
+\code{.default} for the rest. An unknown key is an error.
+}
+
+Each table writes \verb{ESP standardisation diagnostics by <strata> (<family>).csv} next to it: per iteration, scenario, year and stratum
+level, the number and ESP-weight share of empty 5-year cells
+(\code{n_empty_5y}, \code{share_empty_5y}), of empty cells under the bands used
+(\code{n_empty}, \code{share_empty}), how many were filled from a neighbouring band
+(\code{n_imputed}) or could not be (\code{n_unimputable}), and whether the stratum
+and year were published (\code{published}).
+
+The life-expectancy (\code{le_esp}) and exposure (\code{xps_esp}) tables cannot be
+corrected this way -- the former's summaries have no age axis, the latter
+are aggregated with \code{wt_esp} during \verb{$run()} -- so an entry there with such
+a stratum raises a warning and the table is written as before.}
+      \item{\code{esp_std_max_imputed}}{Numeric share in \verb{[0, 1)}, default \code{0.01}. In a
+within-strata ESP table, a stratum level is written as \code{NA} for a year --
+in every iteration and scenario together, so no quantile is taken over a
+subset of draws -- when, in any iteration or scenario, more than this share
+of its ESP weight sits in empty cells, or an empty cell has no non-empty
+band to borrow from. With the default 80+ bands every cell carries at
+least 3\% of the weight, so by default no value resting on a borrowed rate
+is published; with finer bands the small oldest groups can be filled in.}
     }
     \if{html}{\out{</div>}}
   }
